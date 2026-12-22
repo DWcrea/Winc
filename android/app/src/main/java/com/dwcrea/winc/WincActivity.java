@@ -367,12 +367,14 @@ public class WincActivity extends NativeActivity {
 
     /** Android 12 及以下的返回键先派给原生窗口：在原生代码之前接管，走同一个返回逻辑。 */
     @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT < 33) {
-            onBack();
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT < 33) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                onBack();
+            }
             return true;
         }
-        return super.onKeyDown(keyCode, event);
+        return super.dispatchKeyEvent(event);
     }
 
     /** 监听系统栏、刘海和软键盘占去的边距，并把原生窗口缩到剩余区域；由原生代码在界面线程外调用。 */
