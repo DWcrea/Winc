@@ -15,6 +15,13 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        // Android：从后台或系统界面回来时 SurfaceView 的表面已重建，窗口还在但渲染器手里的
+        // 原生窗口指向释放前的旧表面：按新表面重建渲染器并重绘（见 `resurface_android`）。
+        #[cfg(target_os = "android")]
+        if self.window.handle.is_some() {
+            self.resurface_android();
+            return;
+        }
         if self.window.handle.is_some() {
             return;
         }
@@ -599,6 +606,27 @@ impl App {
 }
 
 impl App {
+    /// Android：原生表面重建后按当前窗口重建渲染器，并接着重绘。
+    ///
+    /// `cpui-render` 的 Android 呈现层在创建时取得一次 `ANativeWindow`；Activity 暂停时系统释放
+    /// 表面，恢复时换一张新的，旧的那张不能再上屏，所以每次 `Resumed` 都要重新创建渲染器。
+    #[cfg(target_os = "android")]
+    fn resurface_android(&mut self) {
+        let Some(window) = self.window.handle.clone() else {
+            return;
+        };
+        let fonts = self.frame.fonts.clone();
+        match Renderer::with_font_system(window, self.palette.frame_bg, fonts) {
+            Ok(renderer) => {
+                self.frame.renderer = Some(renderer);
+                self.sync_zoom();
+                self.relayout();
+                self.request_redraw();
+            }
+            Err(e) => eprintln!("winc: 无法在恢复后重建渲染：{e}"),
+        }
+    }
+
     /// 处理 Android 输入法提交的文字、组字文字或编辑键。
     #[cfg(target_os = "android")]
     fn android_input(&mut self, input: crate::android::AndroidInput) {

@@ -12,6 +12,7 @@
 
     <application
         android:label="Winc"
+        android:icon="@mipmap/ic_launcher"
         android:extractNativeLibs="false"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
