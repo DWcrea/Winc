@@ -120,7 +120,7 @@ jobs:
           exit "$fail"
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: winc-android-debug
           path: ${{ env.APK_PATH }}
