@@ -119,9 +119,15 @@ impl App {
     }
 
     /// 门户报告的系统外观（见 `crate::color_scheme`），取不到时为深色。
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     pub(in crate::app) fn system_theme(&self) -> Option<Theme> {
         Some(crate::color_scheme::current().unwrap_or(Theme::Dark))
+    }
+
+    /// Android 上的系统外观：先固定为深色，随后经 JNI 读取系统配置（`uiMode`）的深浅色。
+    #[cfg(target_os = "android")]
+    pub(in crate::app) fn system_theme(&self) -> Option<Theme> {
+        Some(Theme::Dark)
     }
 
     /// 系统的外观变成了 `theme`：没有固定主题且深浅不同时跟随。
@@ -176,7 +182,7 @@ impl App {
     fn set_theme_palette(&mut self, palette: Arc<Palette>) {
         self.palette = palette;
         // 系统标题栏的深浅。
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         if let Some(window) = &self.window.handle {
             let theme = if self.palette.dark {
                 Theme::Dark

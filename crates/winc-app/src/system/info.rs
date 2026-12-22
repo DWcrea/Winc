@@ -67,9 +67,15 @@ fn os_version() -> Option<String> {
     text.as_deref().and_then(os_release_name).or_else(kernel)
 }
 
-#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux", target_os = "android"))))]
 fn os_version() -> Option<String> {
     kernel()
+}
+
+/// Android 上暂时读不到系统版本（后续经 `Build.VERSION.RELEASE` 取得）。
+#[cfg(target_os = "android")]
+fn os_version() -> Option<String> {
+    None
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -138,7 +144,7 @@ fn unquote(value: &str) -> Option<String> {
 }
 
 /// 返回内核的名称和版本，例如「Linux 6.8.0」；读取失败时返回 `None`。
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 #[allow(unsafe_code)] // `uname` 只能通过系统接口调用
 fn kernel() -> Option<String> {
     let mut info = std::mem::MaybeUninit::<libc::utsname>::zeroed();

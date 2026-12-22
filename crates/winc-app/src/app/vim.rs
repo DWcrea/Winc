@@ -25,7 +25,10 @@ use host::{Clip, Deferred, DocHost, View, visible_lines};
 use preview::{PreviewView, preview_row};
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+#[cfg(not(target_os = "android"))]
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+#[cfg(target_os = "android")]
+use crate::compat::KeyEventExtModifierSupplement;
 
 use crate::app::{App, Focus, PromptKind};
 use cpui_render::Rect;

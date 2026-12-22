@@ -9,17 +9,21 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod app;
+#[cfg(target_os = "android")]
+mod android;
 mod askpass;
 mod bench;
 mod cli;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod color_scheme;
+#[cfg(target_os = "android")]
+mod compat;
 mod crash;
 mod credentials;
 mod elevated;
 mod field;
 mod frame_log;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod gnome;
 mod icons;
 mod instance;
@@ -27,7 +31,7 @@ mod instance;
 mod large_alloc;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod portal;
 #[cfg(any(windows, target_os = "macos", test))]
 mod recents;
@@ -36,18 +40,21 @@ mod release_notes;
 mod shell_command;
 mod shell_integration;
 mod system;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod trash;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_os = "android")))]
+mod updates;
+#[cfg(target_os = "android")]
+#[path = "updates_android.rs"]
 mod updates;
 mod view;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod wayland;
 mod web;
 mod winc;
 #[cfg(windows)]
 mod windows;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod x11;
 
 /// 大块内存释放后立即归还给系统。
@@ -66,10 +73,40 @@ use app::App;
 use bench::Bench;
 use winc::{Envelope, Winc};
 
+#[cfg(target_os = "android")]
+pub use winit::platform::android::activity::AndroidApp;
+
 /// 运行 winc：按命令行参数或上次的现场打开文件，创建窗口并运行事件循环，直到全部窗口关闭。
 ///
 /// 无需窗口的情形（输出用法或版本、把目标交给已在运行的 winc、参数有误）直接返回或退出进程。
 pub fn run() {
+    run_main();
+}
+
+/// Android 的入口：由 `android_main` 调用。
+///
+/// 应用私有目录作为 `HOME`，配置、状态与备份都落在其中；没有命令行参数，直接恢复上次的现场或
+/// 显示开始页。窗口事件循环接入 Android 的 Activity。
+#[cfg(target_os = "android")]
+#[allow(
+    unsafe_code,
+    reason = "在创建线程之前用 std::env::set_var 设置 HOME，该函数在 2024 版中要求 unsafe 块"
+)]
+pub fn run_android(app: AndroidApp) {
+    if let Some(dir) = app.internal_data_path() {
+        // SAFETY: 在创建任何线程、读取环境变量之前设置。
+        unsafe { std::env::set_var("HOME", dir) };
+    }
+    let _ = ANDROID_APP.set(app);
+    run_main();
+}
+
+/// 创建事件循环时取用的 Android Activity。
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<AndroidApp> = std::sync::OnceLock::new();
+
+/// 运行 winc 的实现，桌面与 Android 共用。
+fn run_main() {
     // 作为 `git`、`ssh` 的 askpass 程序启动时不创建窗口。
     if let Some(code) = askpass::helper() {
         std::process::exit(code);
@@ -116,6 +153,7 @@ pub fn run() {
         };
         std::process::exit(code);
     }
+    #[cfg(not(target_os = "android"))]
     let args = match cli::parse(std::env::args_os().skip(1)) {
         Ok(args) if args.help => {
             println!("{}", cli::usage());
@@ -131,6 +169,9 @@ pub fn run() {
             std::process::exit(2);
         }
     };
+    // Android 没有命令行参数：直接打开上次的现场或开始页。
+    #[cfg(target_os = "android")]
+    let args = cli::Args::default();
 
     let bench = Bench::from_env();
     bench.on_start();
@@ -215,33 +256,39 @@ pub fn run() {
     if failed && args.targets.is_empty() {
         std::process::exit(1);
     }
-    let owner = std::env::var_os(app::terminal::TERMINAL_ENV).filter(|_| {
-        args.wait
-            && !args.stdin
-            && args.diffs.is_empty()
-            && !args.targets.is_empty()
-            && !(args.targets.iter()).any(|t| winc_backend::fs::is_dir(&t.path))
-    });
-    let shares = (!args.one_off() || owner.is_some()) && !args.new_instance && !bench.silent();
-    let handoff = shares.then(|| hand_over(&args, &tokens, owner.as_deref().map(Path::new)));
-    if handoff == Some(instance::Handoff::Accepted) {
-        std::process::exit(i32::from(failed));
-    }
-    // 从终端启动时窗口进程转到后台，命令立即返回。
-    if !bench.silent() && shell_command::detach(&args, &tokens) {
-        std::process::exit(i32::from(failed));
-    }
-    // 没有连上任何 winc：几乎同时启动的几个进程中只有一个成为整个应用，其余的等它开始等待后把
-    // 目标交给它（见 `instance::claim`）。
-    let app_lock = match handoff {
-        Some(instance::Handoff::Unreachable) if owner.is_none() => {
-            match instance::claim(|| hand_over(&args, &tokens, None)) {
-                instance::Claim::Forwarded => std::process::exit(i32::from(failed)),
-                instance::Claim::Own(lock) => lock,
-            }
+    #[cfg(not(target_os = "android"))]
+    let app_lock = {
+        let owner = std::env::var_os(app::terminal::TERMINAL_ENV).filter(|_| {
+            args.wait
+                && !args.stdin
+                && args.diffs.is_empty()
+                && !args.targets.is_empty()
+                && !(args.targets.iter()).any(|t| winc_backend::fs::is_dir(&t.path))
+        });
+        let shares = (!args.one_off() || owner.is_some()) && !args.new_instance && !bench.silent();
+        let handoff = shares.then(|| hand_over(&args, &tokens, owner.as_deref().map(Path::new)));
+        if handoff == Some(instance::Handoff::Accepted) {
+            std::process::exit(i32::from(failed));
         }
-        _ => None,
+        // 从终端启动时窗口进程转到后台，命令立即返回。
+        if !bench.silent() && shell_command::detach(&args, &tokens) {
+            std::process::exit(i32::from(failed));
+        }
+        // 没有连上任何 winc：几乎同时启动的几个进程中只有一个成为整个应用，其余的等它开始等待后把
+        // 目标交给它（见 `instance::claim`）。
+        match handoff {
+            Some(instance::Handoff::Unreachable) if owner.is_none() => {
+                match instance::claim(|| hand_over(&args, &tokens, None)) {
+                    instance::Claim::Forwarded => std::process::exit(i32::from(failed)),
+                    instance::Claim::Own(lock) => lock,
+                }
+            }
+            _ => None,
+        }
     };
+    // Android 应用只有自己一个实例，没有转交与单实例锁。
+    #[cfg(target_os = "android")]
+    let app_lock: Option<instance::AppLock> = None;
 
     // 现场不再记着的终端输出在后台删掉；设置中关闭了保存时全部删掉。
     if let Some(dir) = state_path
@@ -332,6 +379,13 @@ pub fn run() {
 
     let mut builder = EventLoop::<Envelope>::with_user_event();
 
+    // Android 的事件循环接入 Activity：窗口、输入和生命周期事件由它提供。
+    #[cfg(target_os = "android")]
+    if let Some(app) = ANDROID_APP.get().cloned() {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        builder.with_android_app(app);
+    }
+
     // 测量时静默运行：`Accessory` 策略下应用不出现在程序坞和 ⌘Tab 中，也不占用菜单栏；
     // 不调用 `activateIgnoringOtherApps`，键盘焦点保留在当前前台应用上。
     #[cfg(target_os = "macos")]
@@ -355,7 +409,7 @@ pub fn run() {
     };
 
     // X11、Wayland 上经门户读取系统的外观，在建窗口之前开始。
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         let proxy = event_loop.create_proxy();
         color_scheme::watch(move |theme| {
@@ -367,7 +421,7 @@ pub fn run() {
     }
 
     // Linux 上经门户读取桌面的窗口按钮排布（GNOME 的 `button-layout`），同样在建窗口之前开始。
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         let proxy = event_loop.create_proxy();
         gnome::watch(move |controls| {
@@ -504,7 +558,10 @@ pub fn run() {
     winc.restore_windows(&others);
     // 指定了 `--new-instance` 的进程不接收之后启动的 winc 交来的目录和文件，这些仍交给原来
     // 运行着的 winc。
-    winc.listen_for_launches(!args.new_instance, app_lock);
+    winc.listen_for_launches(
+        cfg!(not(target_os = "android")) && !args.new_instance,
+        app_lock,
+    );
     let run_error = event_loop.run_app(&mut winc).err();
     let failed = run_error.is_some() || winc.fails_on_exit();
     if let Some(e) = run_error {
@@ -516,13 +573,16 @@ pub fn run() {
         exit_after_cleanup(1);
     }
     // 更新程序启动新版本时不再重复启动。
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(not(target_os = "macos"), not(target_os = "android")))]
     let relaunched = updates::after_exit();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "android"))]
     let relaunched = false;
+    #[cfg(not(target_os = "android"))]
     if !relaunched {
         relaunch::after_exit();
     }
+    #[cfg(target_os = "android")]
+    let _ = relaunched;
     #[cfg(windows)]
     if winc_preview::pdf::windows_pdf_used() {
         exit_after_cleanup(0);
@@ -697,14 +757,14 @@ fn hand_over(
 }
 
 /// 事件循环是否使用 Wayland。
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 fn is_wayland<T>(event_loop: &EventLoop<T>) -> bool {
     use winit::platform::wayland::EventLoopExtWayland;
     event_loop.is_wayland()
 }
 
 /// 事件循环是否使用 Wayland；本平台始终为否。
-#[cfg(not(all(unix, not(target_os = "macos"))))]
+#[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android")))))]
 fn is_wayland<T>(_event_loop: &EventLoop<T>) -> bool {
     false
 }

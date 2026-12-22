@@ -28,7 +28,7 @@ pub(super) mod startup;
 pub(super) mod title_bar;
 pub(super) mod wallpaper;
 pub(super) mod window;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod window_icon;
 
 /// 下一帧画好以后执行的操作，见 [`App::paint_then`]。
@@ -174,11 +174,11 @@ pub(crate) struct Opening {
     /// 窗口创建后首次空闲时是否打开启动终端，使用一次，见 `App::show_startup_view`。
     pub(crate) terminal: bool,
     /// 待使用的激活令牌（见 [`App::set_activation`]）。
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     activation: Option<winit::window::ActivationToken>,
     /// 向合成器申请的激活令牌的编号，和令牌发来后要切到前台的窗口（见
     /// [`App::focus_window_with`]）。
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     pub(crate) handoff: Option<(
         winit::event_loop::AsyncRequestSerial,
         crate::winc::WindowKey,

@@ -45,8 +45,11 @@ impl ClipImage {
 #[derive(Default)]
 pub(crate) struct Clipboard {
     /// 系统剪贴板，首次使用时才初始化。
-    #[cfg(not(test))]
+    #[cfg(all(not(test), not(target_os = "android")))]
     system: Option<arboard::Clipboard>,
+    /// Android 上的系统剪贴板。
+    #[cfg(all(not(test), target_os = "android"))]
+    system: Option<crate::android::clipboard::Clipboard>,
     /// 测试中代替系统剪贴板的文本。
     #[cfg(test)]
     pub copied: Option<String>,
@@ -116,7 +119,7 @@ impl ImageTicket {
             winc_editor::paste::encode_png(width, height, &pixels.rgba)
                 .map_or(ImageWrite::Failed, ImageWrite::Png)
         }
-        #[cfg(not(any(test, target_os = "macos")))]
+        #[cfg(all(not(test), not(any(target_os = "macos", target_os = "android"))))]
         {
             // 序号只在交给 arboard 之前核对：arboard 编码 PNG 期间（耗时与像素数成正比）复制的
             // 内容仍可能被图片覆盖。
@@ -131,6 +134,12 @@ impl ImageTicket {
             } else {
                 ImageWrite::Failed
             }
+        }
+        // Android 上暂不支持写图片到系统剪贴板（后续经 JNI 写入 ClipData）。
+        #[cfg(all(not(test), target_os = "android"))]
+        {
+            let _ = pixels;
+            ImageWrite::Failed
         }
     }
 }
@@ -217,7 +226,11 @@ impl Clipboard {
         {
             self.copied_html.clone()
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), target_os = "android"))]
+        {
+            None
+        }
+        #[cfg(all(not(test), not(target_os = "android")))]
         {
             self.system()?.get().html().ok()
         }
@@ -261,13 +274,17 @@ impl Clipboard {
         {
             self.copied_files.clone()
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), target_os = "android"))]
+        {
+            Vec::new()
+        }
+        #[cfg(all(not(test), not(target_os = "android")))]
         {
             let files = self
                 .system()
                 .and_then(|system| system.get().file_list().ok())
                 .unwrap_or_default();
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
             let files = files.into_iter().map(strip_uri_list_cr).collect();
             files
         }
@@ -296,7 +313,12 @@ impl Clipboard {
             self.copied_files = paths.to_vec();
             true
         }
-        #[cfg(not(test))]
+        #[cfg(all(not(test), target_os = "android"))]
+        {
+            let _ = paths;
+            false
+        }
+        #[cfg(all(not(test), not(target_os = "android")))]
         {
             self.system()
                 .is_some_and(|system| system.set().file_list(paths).is_ok())
@@ -358,7 +380,16 @@ impl Clipboard {
                 }
             }
         }
-        #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
+        #[cfg(all(not(test), target_os = "android"))]
+        {
+            None
+        }
+        #[cfg(all(
+            not(test),
+            not(target_os = "macos"),
+            not(windows),
+            not(target_os = "android")
+        ))]
         {
             let image = self.system()?.get_image().ok()?;
             Some(ClipImage::Rgba {
@@ -385,7 +416,16 @@ impl Clipboard {
         {
             crate::windows::clipboard_has_image()
         }
-        #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
+        #[cfg(all(not(test), target_os = "android"))]
+        {
+            false
+        }
+        #[cfg(all(
+            not(test),
+            not(target_os = "macos"),
+            not(windows),
+            not(target_os = "android")
+        ))]
         {
             self.system()
                 .is_some_and(|system| system.get_image().is_ok())
@@ -393,10 +433,19 @@ impl Clipboard {
     }
 
     /// 返回系统剪贴板，首次调用时创建；创建失败时返回 `None`。
-    #[cfg(not(test))]
+    #[cfg(all(not(test), not(target_os = "android")))]
     fn system(&mut self) -> Option<&mut arboard::Clipboard> {
         if self.system.is_none() {
             self.system = arboard::Clipboard::new().ok();
+        }
+        self.system.as_mut()
+    }
+
+    /// Android 上的系统剪贴板，首次调用时创建。
+    #[cfg(all(not(test), target_os = "android"))]
+    fn system(&mut self) -> Option<&mut crate::android::clipboard::Clipboard> {
+        if self.system.is_none() {
+            self.system = crate::android::clipboard::Clipboard::new().ok();
         }
         self.system.as_mut()
     }
@@ -404,7 +453,11 @@ impl Clipboard {
 
 /// 去掉路径末尾的一个 `\r`：`text/uri-list` 的行尾是 `\r\n`，`arboard` 只按 `\n` 切分，`\r` 留在
 /// 路径中。
-#[cfg(all(unix, not(target_os = "macos"), not(test)))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android")),
+    not(test)
+))]
 fn strip_uri_list_cr(path: PathBuf) -> PathBuf {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     match path.as_os_str().as_bytes().strip_suffix(b"\r") {

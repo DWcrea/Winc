@@ -46,7 +46,10 @@ use std::time::{Duration, Instant};
 
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key, NamedKey};
+#[cfg(not(target_os = "android"))]
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+#[cfg(target_os = "android")]
+use crate::compat::KeyEventExtModifierSupplement;
 
 use cpui_render::{Color, Rect};
 use winc_config::{OptionAsMeta, TerminalGroup, TerminalSession};

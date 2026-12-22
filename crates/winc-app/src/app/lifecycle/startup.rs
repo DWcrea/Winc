@@ -289,9 +289,9 @@ impl App {
                 parent_bounds: None,
                 fullscreen: false,
                 terminal: false,
-                #[cfg(all(unix, not(target_os = "macos")))]
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
                 activation: None,
-                #[cfg(all(unix, not(target_os = "macos")))]
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
                 handoff: None,
             },
         };

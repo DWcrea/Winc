@@ -12,7 +12,7 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod browser;
 pub(crate) mod info;
 #[cfg(windows)]
@@ -82,9 +82,14 @@ pub fn open_in_browser(path: &Path) -> io::Result<()> {
     {
         crate::windows::open_in_browser(path)
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         browser::open(path)
+    }
+    #[cfg(target_os = "android")]
+    {
+        // Android 上先用系统默认应用打开文件；后续经 JNI 用 Intent 打开浏览器。
+        open_with_default_app(path)
     }
     #[cfg(not(any(unix, windows)))]
     open_with_default_app(path)
@@ -258,7 +263,7 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
         objc2::rc::autoreleasepool(|_| crate::macos::move_to_trash(path))
     }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     {
         crate::trash::move_to_trash(path).map(|_| ())
     }
@@ -275,7 +280,7 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
         crate::windows::move_to_recycle_bin(path)
     }
 
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(any(target_os = "android", not(any(unix, windows))))]
     {
         let _ = path;
         Err(io::Error::new(
@@ -412,7 +417,7 @@ pub fn reveal_in_file_manager(path: &Path) -> io::Result<()> {
         #[cfg(not(windows))]
         Ok(())
     } else {
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         if !cfg!(test) {
             let path = std::path::absolute(path)?;
             std::thread::spawn(move || {
@@ -431,7 +436,7 @@ pub fn reveal_in_file_manager(path: &Path) -> io::Result<()> {
 }
 
 /// 请桌面的文件管理器打开 `path` 所在的目录并选中 `path`（接口方法 `ShowItems`）。
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 fn show_items(path: &Path) -> zbus::Result<()> {
     let connection = zbus::blocking::Connection::session()?;
     let uri = format!("file://{}", crate::trash::encode_path(path));

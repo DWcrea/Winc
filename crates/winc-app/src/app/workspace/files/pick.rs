@@ -130,7 +130,7 @@ impl Pick {
     }
 
     /// 是否选目录；其余的选文件或保存的位置。
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     pub(in crate::app) fn chooses_folder(&self) -> bool {
         self.mode() == PickMode::OpenFolder
     }
@@ -278,7 +278,7 @@ impl App {
             }
         }
 
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         {
             use crate::portal::{Choose, ParentWindow};
 
@@ -378,7 +378,7 @@ impl App {
 
     /// 系统面板无法打开时，使用应用内的目录面板。其他选择按取消处理，并说明原因。
     /// 没有桌面门户时给出替代方法。
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     pub(in crate::app) fn pick_failed(&mut self, kind: Pick, error: Option<&str>) {
         self.window.file_dialog = None;
         // 选目录时系统的面板不可用：在应用内的面板中选（见 `App::browse_local_folders`）。
@@ -398,7 +398,7 @@ impl App {
 
     /// 处理系统面板的选择结果：`path` 为选中的路径，用户取消时为 `None`。
     pub(in crate::app) fn on_picked(&mut self, kind: Pick, path: Option<PathBuf>) {
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         {
             self.window.file_dialog = None;
         }

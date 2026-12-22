@@ -52,7 +52,7 @@ enum Purpose {
     /// 把远端的目录加入项目（见 [`App::browse_remote_to_add`]）。
     Add,
     /// 选本机的目录，交给面板种类 `Pick` 原来的流程（见 [`App::browse_local_folders`]）。
-    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+    #[cfg_attr(not(all(unix, not(any(target_os = "macos", target_os = "android")))), allow(dead_code))]
     Pick(Pick),
     /// 选主机，在其上新建终端：只有主机阶段（见 [`App::open_terminal_host_picker`]）。
     Terminal,
@@ -414,7 +414,7 @@ impl App {
     ///
     /// 对话框（新建工作树、克隆）是模态的，会挡住面板：选目录期间先收起，面板关闭时放回，
     /// 选定的目录随后填入（见 `App::close_picker`）。
-    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+    #[cfg_attr(not(all(unix, not(any(target_os = "macos", target_os = "android")))), allow(dead_code))]
     pub(in crate::app) fn browse_local_folders(&mut self, kind: Pick) {
         let home = (std::env::var_os("HOME")).and_then(|home| home.into_string().ok());
         let home = home.unwrap_or_default();

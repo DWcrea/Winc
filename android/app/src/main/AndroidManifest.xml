@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:label="Winc"
+        android:extractNativeLibs="false"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <!-- 系统自带的 NativeActivity：加载 libwinc_android.so 并调用 android_main。 -->
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
+            android:windowSoftInputMode="adjustResize">
+            <!-- 要加载的库名，不含 lib 前缀和 .so 后缀。 -->
+            <meta-data android:name="android.app.lib_name" android:value="winc_android" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

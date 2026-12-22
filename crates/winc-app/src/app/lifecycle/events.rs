@@ -95,7 +95,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
 
         // 窗口按钮在顶栏两端的排布：Linux 上跟随桌面的设置（见 `crate::gnome`），其他平台都在右端。
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         if let Some(controls) = crate::gnome::current() {
             self.window.buttons = controls;
         }
@@ -117,7 +117,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         // Wayland 的 app_id 和 X11 的 WM_CLASS 取自窗口名称，需与桌面项 `winc.desktop` 一致：
         // 任务栏、停靠栏据此找到图标并归组，窗口规则据此匹配。未设置时 Wayland 不上报 app_id。
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         {
             use winit::platform::startup_notify::WindowAttributesExtStartupNotify;
             use winit::platform::wayland::WindowAttributesExtWayland;
@@ -462,7 +462,7 @@ impl App {
                 if focused && let Some(window) = &self.window.handle {
                     crate::windows::raise_file_dialog(window);
                 }
-                #[cfg(all(unix, not(target_os = "macos")))]
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
                 if let Some(window) = &self.window.handle {
                     crate::x11::xim::focus(window, focused);
                 }
@@ -527,7 +527,7 @@ impl App {
                 is_synthetic: false,
                 ..
             } => {
-                #[cfg(all(unix, not(target_os = "macos")))]
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
                 if let Some(window) = self.window.handle.clone() {
                     let forwarded = crate::x11::xim::key(&window, &event);
                     self.poll_xim();
@@ -576,7 +576,7 @@ impl App {
             WindowEvent::HoveredFile(_) => self.hover_file(),
             WindowEvent::HoveredFileCancelled => self.end_file_hover(),
             WindowEvent::DroppedFile(path) => self.drop_file(&path),
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
             WindowEvent::ActivationTokenDone { serial, token } => {
                 self.activation_token_done(serial, token);
             }
@@ -698,7 +698,7 @@ impl App {
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
             UserEvent::ProjectIconSaved(result) => self.project_icon_saved(result),
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             UserEvent::Searched => self.poll_global(),
             UserEvent::Definitions => {
@@ -1194,7 +1194,7 @@ impl App {
         }
 
         earliest(&mut wake, self.tree_drag_tick(now));
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         earliest(&mut wake, self.xim_tick(now));
 
         earliest(&mut wake, self.file_hover_tick(now));

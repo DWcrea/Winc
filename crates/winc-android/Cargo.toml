@@ -1,0 +1,19 @@
+[package]
+name = "winc-android"
+description = "winc Android 版的入口：APK 加载的共享库，包含 android_main。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+name = "winc_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+winc-app.workspace = true
+
+[lints]
+workspace = true
