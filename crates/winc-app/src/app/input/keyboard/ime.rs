@@ -183,7 +183,20 @@ impl App {
         } else {
             false
         };
-        #[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android")))))]
+        // Android：经 `WincActivity` 的输入视图显示或收起软键盘，焦点在输入位置之间切换时
+        // 让输入法重新组字。窗口尚未建好时留待建好后的重绘再同步。
+        #[cfg(target_os = "android")]
+        let xim_handled = if self.window.handle.is_some() {
+            let switched = self.ime.last_focus != Some(self.focus);
+            self.ime.last_focus = Some(self.focus);
+            crate::android::sync_text_input(allowed, switched)
+        } else {
+            false
+        };
+        #[cfg(not(any(
+            target_os = "android",
+            all(unix, not(any(target_os = "macos", target_os = "android")))
+        )))]
         let xim_handled = false;
 
         if !allowed {
@@ -234,7 +247,9 @@ impl App {
         for event in crate::x11::xim::take_events(&window) {
             match event {
                 crate::x11::xim::XimEvent::Ime(ime) => self.on_ime(ime),
-                crate::x11::xim::XimEvent::Key(key) => self.on_key(&key),
+                crate::x11::xim::XimEvent::Key(key) => {
+                    self.on_key(&crate::keyevent::KeyEvent::from_winit(key));
+                }
             }
         }
     }
@@ -255,8 +270,11 @@ pub struct ImeState {
     /// 供当前窗口的输入法查询的文档快照。
     #[cfg(target_os = "macos")]
     pub(in crate::app) context: Option<std::rc::Rc<crate::macos::InputContext>>,
-    /// 上一次同步 X11 XIM 时的焦点区域，用于切换输入框时重置组字。
-    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
+    /// 上一次同步输入法（X11 XIM 或 Android 输入视图）时的焦点，用于切换输入框时重置组字。
+    #[cfg(any(
+        target_os = "android",
+        all(unix, not(any(target_os = "macos", target_os = "android")))
+    ))]
     pub(in crate::app) last_focus: Option<Focus>,
     /// 编辑区中输入法正在组字的文字。
     pub preedit: String,

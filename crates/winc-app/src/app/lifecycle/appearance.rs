@@ -124,10 +124,14 @@ impl App {
         Some(crate::color_scheme::current().unwrap_or(Theme::Dark))
     }
 
-    /// Android 上的系统外观：先固定为深色，随后经 JNI 读取系统配置（`uiMode`）的深浅色。
+    /// Android 上的系统外观：读取系统配置（`uiMode`）的深浅色，取不到时为深色。
     #[cfg(target_os = "android")]
     pub(in crate::app) fn system_theme(&self) -> Option<Theme> {
-        Some(Theme::Dark)
+        Some(if crate::android::night_mode() {
+            Theme::Dark
+        } else {
+            Theme::Light
+        })
     }
 
     /// 系统的外观变成了 `theme`：没有固定主题且深浅不同时跟随。

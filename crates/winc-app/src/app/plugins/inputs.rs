@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use winc_config::Json;
 use winc_config::plugin::{self, Input, InputType};
 use winc_i18n::t;
-use winit::event::KeyEvent;
+use crate::keyevent::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use super::contributions::PluginCommand;

@@ -16,8 +16,7 @@ mod bench;
 mod cli;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod color_scheme;
-#[cfg(target_os = "android")]
-mod compat;
+mod keyevent;
 mod crash;
 mod credentials;
 mod elevated;
@@ -97,6 +96,7 @@ pub fn run_android(app: AndroidApp) {
         // SAFETY: 在创建任何线程、读取环境变量之前设置。
         unsafe { std::env::set_var("HOME", dir) };
     }
+    crate::android::init(&app);
     let _ = ANDROID_APP.set(app);
     run_main();
 }
@@ -407,6 +407,10 @@ fn run_main() {
             std::process::exit(1);
         }
     };
+
+    // Android 上输入法提交的文字和编辑键由 Java 界面线程送回，经这个代理唤醒事件循环。
+    #[cfg(target_os = "android")]
+    crate::android::set_proxy(event_loop.create_proxy());
 
     // X11、Wayland 上经门户读取系统的外观，在建窗口之前开始。
     #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]

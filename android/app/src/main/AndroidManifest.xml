@@ -8,7 +8,7 @@
 
         <!-- 系统自带的 NativeActivity：加载 libwinc_android.so 并调用 android_main。 -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".WincActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
             android:windowSoftInputMode="adjustResize">

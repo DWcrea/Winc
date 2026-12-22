@@ -10,12 +10,9 @@ pub use ime::ImeState;
 
 use std::time::Instant;
 
-use winit::event::{ElementState, KeyEvent};
+use winit::event::ElementState;
+use crate::keyevent::KeyEvent;
 use winit::keyboard::{Key, KeyLocation, NamedKey, PhysicalKey};
-#[cfg(not(target_os = "android"))]
-use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-#[cfg(target_os = "android")]
-use crate::compat::KeyEventExtModifierSupplement;
 
 use winc_core::Selection;
 use winc_editor::{Command, EntryKind, segment_name};

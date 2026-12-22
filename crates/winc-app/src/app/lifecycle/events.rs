@@ -538,6 +538,7 @@ impl App {
                 // 以输入法在按键时直接提交的文字（如拼音输入法下的中文标点）代替按键本身的字符。
                 #[cfg(target_os = "macos")]
                 let event = crate::macos::with_inserted_text(event);
+                let event = crate::keyevent::KeyEvent::from_winit(event);
                 self.on_key(&event);
             }
             WindowEvent::Ime(ime) => self.on_ime(ime),
@@ -586,6 +587,41 @@ impl App {
 }
 
 impl App {
+    /// 处理 Android 输入法提交的文字、组字文字或编辑键。
+    #[cfg(target_os = "android")]
+    fn android_input(&mut self, input: crate::android::AndroidInput) {
+        use crate::android::{AndroidInput, AndroidKey};
+        use crate::keyevent::KeyEvent;
+        use winit::event::Ime;
+        use winit::keyboard::NamedKey;
+        match input {
+            AndroidInput::Commit(text) => self.on_ime(Ime::Commit(text)),
+            AndroidInput::Preedit(text) => {
+                let end = text.len();
+                self.on_ime(Ime::Preedit(text, Some((end, end))));
+            }
+            AndroidInput::Key(key) => {
+                let key = match key {
+                    AndroidKey::Backspace => NamedKey::Backspace,
+                    AndroidKey::Enter => NamedKey::Enter,
+                    AndroidKey::Left => NamedKey::ArrowLeft,
+                    AndroidKey::Right => NamedKey::ArrowRight,
+                    AndroidKey::Up => NamedKey::ArrowUp,
+                    AndroidKey::Down => NamedKey::ArrowDown,
+                    AndroidKey::Home => NamedKey::Home,
+                    AndroidKey::End => NamedKey::End,
+                    AndroidKey::PageUp => NamedKey::PageUp,
+                    AndroidKey::PageDown => NamedKey::PageDown,
+                    AndroidKey::Delete => NamedKey::Delete,
+                    AndroidKey::Tab => NamedKey::Tab,
+                    AndroidKey::Escape => NamedKey::Escape,
+                };
+                let event = KeyEvent::named(key);
+                self.on_key(&event);
+            }
+        }
+    }
+
     /// 把焦点移到 `focus`，并核对焦点与输入框的对应。
     ///
     /// `App` 的实际焦点只在这里改写，绘制后台窗格时临时隐藏。
@@ -693,6 +729,8 @@ impl App {
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
     pub(in crate::app) fn handle_event(&mut self, event: UserEvent) {
         match event {
+            #[cfg(target_os = "android")]
+            UserEvent::AndroidInput(input) => self.android_input(input),
             UserEvent::ThemeImportReady => self.finish_theme_import(),
             UserEvent::FontSamplesRead => self.request_redraw(),
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),

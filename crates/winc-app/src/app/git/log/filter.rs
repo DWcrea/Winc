@@ -3,6 +3,7 @@
 use winc_core::Lines;
 
 use super::*;
+use crate::keyevent::KeyEvent;
 use crate::app::input::context_menu::MenuEntry;
 
 use crate::app::scroll::set_scroll_line;
@@ -241,7 +242,7 @@ impl App {
     /// 回车、`↓` 回到列表，其余交给输入框。
     pub(in crate::app) fn on_key_log_field(
         &mut self,
-        event: &winit::event::KeyEvent,
+        event: &KeyEvent,
         base: &str,
         cmd: bool,
     ) {

@@ -187,6 +187,9 @@ pub enum UserEvent {
     /// macOS 内容视图在按键以外收到的文本提交。
     #[cfg(target_os = "macos")]
     NativeText(String),
+    /// Android 输入法提交的文字、组字文字或编辑键，或系统返回键。
+    #[cfg(target_os = "android")]
+    AndroidInput(crate::android::AndroidInput),
     /// 菜单栏的「更新日志」被触发。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenReleaseNotes,

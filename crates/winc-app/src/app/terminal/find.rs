@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use winit::event::KeyEvent;
+use crate::keyevent::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
 use cpui_render::Rect;
