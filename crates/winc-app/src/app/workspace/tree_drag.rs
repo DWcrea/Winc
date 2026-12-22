@@ -341,7 +341,21 @@ impl App {
             } else {
                 self.preview_path(path);
             }
-            self.set_focus(Focus::Tree);
+            // 手机上窗口较窄：从文件树打开文件后收起侧栏，让编辑区占满窗口；点顶栏的侧栏按钮
+            // 可以随时再次展开。
+            let mut focus = Focus::Tree;
+            #[cfg(target_os = "android")]
+            if self.panels.sidebar.visible
+                && self
+                    .frame
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|renderer| renderer.logical_size().0 < 600.0)
+            {
+                self.set_sidebar(false);
+                focus = Focus::Editor;
+            }
+            self.set_focus(focus);
         }
     }
 

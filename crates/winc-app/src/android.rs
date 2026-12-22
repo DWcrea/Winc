@@ -7,6 +7,7 @@
 #![allow(unsafe_code, reason = "JNI 调用需要裸指针")]
 #![allow(dead_code, reason = "部分桥接接口为后续里程碑预留")]
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -17,6 +18,7 @@ use jni::{Env, JValue, JavaVM, NativeMethod, jni_sig, jni_str, native_method};
 use winit::event_loop::EventLoopProxy;
 use winit::platform::android::activity::AndroidApp;
 
+use crate::app::Pick;
 use crate::winc::{Envelope, Recipient};
 
 /// 系统输入法经 Java 层的输入连接送来的输入。
@@ -62,6 +64,9 @@ static INSETS: Mutex<Option<[i32; 4]>> = Mutex::new(None);
 /// 事件循环的代理。JNI 回调在 Java 界面线程上运行，经它把输入送回事件循环。
 static PROXY: Mutex<Option<EventLoopProxy<Envelope>>> = Mutex::new(None);
 
+/// 正在等待系统文件选择器结果的请求；结果返回后由 `complete_pick` 取走。
+static PENDING_PICK: Mutex<Option<Pick>> = Mutex::new(None);
+
 /// 实现 `WincInputConnection.textEvent(int, String)`。
 #[allow(deprecated)] // 宏内部调用了已弃用的 `fetch_update`
 const TEXT_EVENT: NativeMethod = native_method! {
@@ -78,6 +83,18 @@ const BACK_EVENT: NativeMethod = native_method! {
 #[allow(deprecated)]
 const INSETS_CHANGED: NativeMethod = native_method! {
     static fn insets_changed(left: jint, top: jint, right: jint, bottom: jint) -> (),
+};
+
+/// 实现 `WincActivity.pickedPath(String)`：系统选择器选中的本机路径，`null` 表示取消。
+#[allow(deprecated)]
+const PICKED_PATH: NativeMethod = native_method! {
+    static fn picked_path(path: JString) -> (),
+};
+
+/// 实现 `WincActivity.pickFailed(String)`：系统选择器或权限申请无法完成。
+#[allow(deprecated)]
+const PICK_FAILED: NativeMethod = native_method! {
+    static fn pick_failed(message: JString) -> (),
 };
 
 /// 记录 Activity 并注册 `WincActivity`、`WincInputConnection` 的原生回调方法。
@@ -119,8 +136,14 @@ fn register_natives() -> bool {
         let connection_class = load_class(env, &loader, "com.dwcrea.winc.WincInputConnection")?;
         // SAFETY: `native_method!` 的签名与 Java 声明一致，且两者都是静态方法。
         unsafe { env.register_native_methods(&connection_class, &[TEXT_EVENT]) }?;
-        // SAFETY: 同上，`backEvent` 与 `insetsChanged` 由 `WincActivity` 静态声明。
-        unsafe { env.register_native_methods(&activity_class, &[BACK_EVENT, INSETS_CHANGED]) }?;
+        // SAFETY: 同上，`backEvent`、`insetsChanged`、`pickedPath` 与 `pickFailed` 由
+        // `WincActivity` 静态声明。
+        unsafe {
+            env.register_native_methods(
+                &activity_class,
+                &[BACK_EVENT, INSETS_CHANGED, PICKED_PATH, PICK_FAILED],
+            )
+        }?;
         // 从现在起开始接收系统栏、刘海与输入法边距。
         env.call_method(activity, jni_str!("watchInsets"), jni_sig!("()V"), &[])?;
         Ok(true)
@@ -200,6 +223,77 @@ fn insets_changed<'local>(
 ) -> jni::errors::Result<()> {
     *INSETS.lock().unwrap_or_else(|e| e.into_inner()) = Some([left, top, right, bottom]);
     Ok(())
+}
+
+/// 系统选择器返回了选中的本机路径；`path` 为 `None` 表示用户取消。
+fn picked_path<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jni::errors::Result<()> {
+    let path = if path.is_null() {
+        None
+    } else {
+        Some(PathBuf::from(path.try_to_string(env)?))
+    };
+    complete_pick(path);
+    Ok(())
+}
+
+/// 系统选择器或权限申请无法完成：按取消处理，原因已由 Java 层提示。
+fn pick_failed<'local>(
+    env: &mut Env<'local>,
+    _class: JClass<'local>,
+    message: JString<'local>,
+) -> jni::errors::Result<()> {
+    if !message.is_null() {
+        let _ = message.try_to_string(env);
+    }
+    complete_pick(None);
+    Ok(())
+}
+
+/// 把选择结果交给等待中的请求。
+fn complete_pick(path: Option<PathBuf>) {
+    let kind = PENDING_PICK.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(kind) = kind
+        && let Some(proxy) = PROXY.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+    {
+        let _ = proxy.send_event(Envelope {
+            to: Recipient::Active,
+            event: crate::app::UserEvent::Picked(kind, path),
+        });
+    }
+}
+
+/// 弹出 Android 系统的文件或目录选择器；选中的路径经 [`picked_path`] 送回事件循环。
+///
+/// `mode`：0 选择文件，1 选择目录，2 另存为。`extensions` 为允许的扩展名（不含点），为空时不筛选。
+pub(crate) fn pick(kind: Pick, mode: i32, file_name: &str, extensions: &[&str]) {
+    if !ACTIVITY_OK.load(Ordering::Relaxed) {
+        complete_pick(None);
+        return;
+    }
+    *PENDING_PICK.lock().unwrap_or_else(|e| e.into_inner()) = Some(kind);
+    let joined = extensions.join(",");
+    let called = with_activity(|env, activity| {
+        let name = JObject::from(env.new_string(file_name)?);
+        let exts = JObject::from(env.new_string(&joined)?);
+        env.call_method(
+            activity,
+            jni_str!("pickPath"),
+            jni_sig!("(ILjava/lang/String;Ljava/lang/String;)V"),
+            &[
+                JValue::Int(mode),
+                JValue::Object(&name),
+                JValue::Object(&exts),
+            ],
+        )?;
+        Ok(())
+    });
+    if called.is_none() {
+        complete_pick(None);
+    }
 }
 
 /// 让软键盘的显示状态与输入焦点一致。

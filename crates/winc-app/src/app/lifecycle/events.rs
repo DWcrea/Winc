@@ -99,6 +99,14 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(controls) = crate::gnome::current() {
             self.window.buttons = controls;
         }
+        // Android 上窗口占满屏幕，没有最小化、最大化与关闭按钮：顶栏不画窗口按钮。
+        #[cfg(target_os = "android")]
+        {
+            self.window.buttons = crate::app::WindowControls {
+                left: Vec::new(),
+                right: Vec::new(),
+            };
+        }
 
         // 由应用绘制标题栏时不使用系统的边框和标题栏（见 `App::sync_title_bar`）。
         self.sync_title_bar();

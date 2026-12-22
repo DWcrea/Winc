@@ -136,7 +136,7 @@ impl Pick {
     }
 
     /// 对话框标题（Linux 桌面门户与 Windows 系统对话框共用，末尾省略号由调用方去除）。
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "android")))]
     fn title(&self) -> &'static str {
         match self {
             Pick::Open | Pick::BackgroundImage => t!("cmd-open-file"),
@@ -367,6 +367,24 @@ impl App {
             if !dispatched && let Some(window) = self.window.handle.as_deref() {
                 crate::windows::restore_after_file_dialog(window);
             }
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            // Android：使用系统的存储访问框架（SAF）选择，结果经 `UserEvent::Picked` 回到
+            // `on_picked`；目录、文件或另存为分别对应选择目录、打开文档和创建文档。
+            let _ = (dir, proxy);
+            let extensions: Vec<String> = filter
+                .as_ref()
+                .map(|(_, exts)| exts.iter().map(|ext| (*ext).to_owned()).collect())
+                .unwrap_or_default();
+            let extensions: Vec<&str> = extensions.iter().map(String::as_str).collect();
+            let mode = match mode {
+                PickMode::OpenFile => 0,
+                PickMode::OpenFolder => 1,
+                PickMode::SaveFile => 2,
+            };
+            crate::android::pick(kind, mode, &name, &extensions);
         }
 
         #[cfg(not(any(unix, windows)))]
