@@ -320,6 +320,14 @@ pub(crate) fn sync_text_input(focused: bool, switched: bool) -> bool {
     true
 }
 
+/// 让系统栏（状态栏、导航栏）图标的深浅跟随应用主题：`dark` 为应用是否使用深色主题。
+pub(crate) fn sync_system_bars(dark: bool) {
+    if !ACTIVITY_OK.load(Ordering::Relaxed) {
+        return;
+    }
+    call_activity_flag(jni_str!("setSystemBars"), dark);
+}
+
 /// 调用 `WincActivity` 中接收一个布尔值的方法。
 fn call_activity_flag(method: &JNIStr, on: bool) {
     with_activity(|env, activity| {

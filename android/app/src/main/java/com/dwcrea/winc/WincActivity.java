@@ -15,6 +15,7 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.MimeTypeMap;
 import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
@@ -81,6 +82,33 @@ public class WincActivity extends NativeActivity {
     /** 开始文字输入并显示软键盘，或结束输入并收起软键盘；由原生代码调用。 */
     public void setTextInput(boolean on) {
         runOnUiThread(() -> input.setActive(on));
+    }
+
+    /**
+     * 系统栏图标的深浅跟随应用主题；由原生代码在主题变化时调用。
+     *
+     * @param dark 应用是否使用深色主题：深色主题用浅色图标，浅色主题用深色图标
+     */
+    public void setSystemBars(boolean dark) {
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController controller = getWindow().getInsetsController();
+                if (controller != null) {
+                    int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    controller.setSystemBarsAppearance(dark ? 0 : light, light);
+                }
+            } else {
+                View decor = getWindow().getDecorView();
+                int flags = decor.getSystemUiVisibility();
+                if (dark) {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                } else {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                }
+                decor.setSystemUiVisibility(flags);
+            }
+        });
     }
 
     /** 焦点移到另一个文字输入位置时让输入法重新开始组字；由原生代码调用。 */

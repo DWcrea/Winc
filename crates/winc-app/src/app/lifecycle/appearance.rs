@@ -185,6 +185,9 @@ impl App {
 
     fn set_theme_palette(&mut self, palette: Arc<Palette>) {
         self.palette = palette;
+        // Android 的系统栏图标跟着主题走深浅：浅色主题用深色图标。
+        #[cfg(target_os = "android")]
+        crate::android::sync_system_bars(self.palette.dark);
         // 系统标题栏的深浅。
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
         if let Some(window) = &self.window.handle {

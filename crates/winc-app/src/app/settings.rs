@@ -357,8 +357,10 @@ impl App {
         self.open_settings_target(crate::winc::SettingsTarget::Default);
     }
 
-    /// 打开设置并定位到 `target`；窗口模式下路由到全局单例独立设置窗口，无头测试下在当前窗口打开。
+    /// 打开设置并定位到 `target`；窗口模式下路由到全局单例独立设置窗口，无头测试与 Android 下
+    /// 在当前窗口打开浮层（Android 只有一个全屏窗口，没有独立的设置窗口）。
     pub(crate) fn open_settings_target(&mut self, target: crate::winc::SettingsTarget) {
+        #[cfg(not(target_os = "android"))]
         if !self.is_settings_window() && self.window.handle.is_some() {
             self.link
                 .shared
