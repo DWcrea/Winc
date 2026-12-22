@@ -1,0 +1,128 @@
+# 在 GitHub 的 Linux 运行器上编译 Android APK（arm64-v8a），并在 Actions 页面提供下载。
+#
+# 本地只需要改代码、提交、推送；编译、签名（debug 证书）和产物上传都在这里完成。
+# 依赖与 android/app/build.gradle.kts 保持一致：compileSdk/targetSdk 37、NDK 30.0.16248370、
+# Rust 版本取自 rust-toolchain.toml。
+
+name: Android
+
+on:
+  push:
+    branches: [android]
+    paths:
+      - "android/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/android.yml"
+  pull_request:
+    branches: [android]
+    paths:
+      - "android/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  ANDROID_PACKAGE: platforms;android-37.0
+  ANDROID_BUILD_TOOLS: build-tools;37.0.0
+  ANDROID_NDK: ndk;30.0.16248370
+  APK_PATH: android/app/build/outputs/apk/debug/app-debug.apk
+
+jobs:
+  apk:
+    name: Build APK (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # 运行器预装的 NDK、系统镜像等会占掉十几 GB，先腾出空间，避免 Rust 链接时磁盘写满。
+      - name: Free disk space
+        run: |
+          sudo rm -rf \
+            /usr/local/lib/android/sdk/ndk \
+            /usr/local/lib/android/sdk/system-images \
+            /usr/share/dotnet \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost
+          df -h /
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "${{ env.ANDROID_PACKAGE }} ${{ env.ANDROID_BUILD_TOOLS }} ${{ env.ANDROID_NDK }}"
+
+      - name: Read the Rust toolchain version
+        id: toolchain
+        run: |
+          version="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          [[ -n "$version" ]] || { echo "::error::rust-toolchain.toml names no channel"; exit 1; }
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.toolchain.outputs.version }}
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: android-${{ hashFiles('Cargo.lock') }}
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew --no-daemon --stacktrace assembleDebug
+
+      # Android 17 设备以 16 KB 内存页运行：APK 需 16 KB 对齐，原生库的 LOAD 段也要 16 KB 对齐。
+      - name: Verify 16 KB page alignment
+        run: |
+          set -euo pipefail
+          READELF="$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          test -f "$APK_PATH"
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "$APK_PATH"
+          rm -rf /tmp/winc-apk && mkdir -p /tmp/winc-apk
+          unzip -q "$APK_PATH" 'lib/*' -d /tmp/winc-apk
+          fail=0
+          while IFS= read -r so; do
+            echo "== $so"
+            while read -r align; do
+              echo "   LOAD align $align"
+              if (( align < 16384 )); then
+                echo "::error::$so has a LOAD segment aligned to $align (< 16 KB)"
+                fail=1
+              fi
+            done < <("$READELF" -lW "$so" | awk '$1 == "LOAD" { print $NF }')
+          done < <(find /tmp/winc-apk/lib -name '*.so' | sort)
+          ls -l /tmp/winc-apk/lib/*/
+          exit "$fail"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: winc-android-debug
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error
+          retention-days: 30
