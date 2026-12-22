@@ -212,6 +212,10 @@ impl ApplicationHandler<UserEvent> for App {
         // 就已定下。
         let theme = theme.or_else(|| window.theme()).unwrap_or(Theme::Dark);
         self.palette = self.theme_palette(theme == Theme::Dark);
+        // Android：窗口建好后系统栏才可设置图标深浅，这里按刚选定的主题设一次；之后的切换
+        // 由 `App::set_theme_palette` 跟着设。
+        #[cfg(target_os = "android")]
+        crate::android::sync_system_bars(self.palette.dark);
 
         let [_, _, terminal] = font_specs(&self.config);
 
