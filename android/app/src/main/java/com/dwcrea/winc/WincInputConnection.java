@@ -2,13 +2,18 @@ package com.dwcrea.winc;
 
 import android.text.Editable;
 import android.text.Selection;
+import android.text.Spanned;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.inputmethod.BaseInputConnection;
 
 /**
- * 输入法连接：正在组字的文字是应用的预编辑文字，上屏的文字提交给应用并清空缓冲；缓冲为空时
- * 输入法要求在光标前删除，转为退格。
+ * 输入法连接：方法调用与送给应用的事件一一对应，不在回调里二次推导或清空后重发。
+ *
+ * <p>应用侧的组字文字只是绘制在光标处的预编辑层，不进入文档；只有提交（commit）才写入文档。
+ * 因此组字过程中的退格只更新预编辑文字，超出组字长度的删除才作为文档退格发出。本地缓冲
+ * {@link #getEditable()} 仅同步当前组字文本供输入法查询，提交后即清空，避免输入法把已提交文字
+ * 再次带入下一次组字。
  */
 final class WincInputConnection extends BaseInputConnection {
     private static final int COMMIT = 0;
@@ -19,7 +24,6 @@ final class WincInputConnection extends BaseInputConnection {
     private static final int KEY = 4;
 
     private final WincInputView view;
-    private int batch;
     private String preedit = "";
 
     /** 把一条输入交给应用，由 Rust 侧注册回调。 */
@@ -30,73 +34,94 @@ final class WincInputConnection extends BaseInputConnection {
         this.view = view;
     }
 
-    /** 清空缓冲与组字状态，不通知应用。 */
+    /** 清空本地缓冲与组字记录，不通知应用（用于焦点切换或输入连接重建）。 */
     void reset() {
-        getEditable().clear();
         preedit = "";
-        batch = 0;
+        clearBuffer();
     }
 
     @Override
     public boolean beginBatchEdit() {
-        batch++;
         return true;
     }
 
     @Override
     public boolean endBatchEdit() {
-        if (batch > 0 && --batch == 0) {
-            sync();
-        }
-        return batch > 0;
+        return true;
     }
 
     @Override
     public boolean setComposingText(CharSequence text, int newCursorPosition) {
-        return changed(super.setComposingText(text, newCursorPosition));
+        String value = text == null ? "" : text.toString();
+        preedit = value;
+        syncBufferToPreedit();
+        send(PREEDIT, value);
+        notifySelection();
+        return true;
     }
 
     @Override
     public boolean setComposingRegion(int start, int end) {
-        return changed(super.setComposingRegion(start, end));
+        // 组字文字由 setComposingText 维护；已有组字时只同步选区，不对已提交文本建组字区间。
+        syncBufferToPreedit();
+        notifySelection();
+        return true;
     }
 
     @Override
     public boolean commitText(CharSequence text, int newCursorPosition) {
-        return changed(super.commitText(text, newCursorPosition));
+        String value = text == null ? "" : text.toString();
+        boolean hadPreedit = !preedit.isEmpty();
+        preedit = "";
+        clearBuffer();
+        if (!value.isEmpty()) {
+            send(COMMIT, value);
+        } else if (hadPreedit) {
+            // 输入法以空提交结束组字时，清掉应用侧预编辑文字而不写入文档。
+            send(PREEDIT, "");
+        }
+        notifySelection();
+        return true;
     }
 
     @Override
     public boolean finishComposingText() {
-        return changed(super.finishComposingText());
+        if (!preedit.isEmpty()) {
+            String value = preedit;
+            preedit = "";
+            clearBuffer();
+            // 输入法明确要求结束组字时把这段预编辑文字提交一次；Rust 侧 Commit 会清掉预编辑层。
+            send(COMMIT, value);
+        } else {
+            clearBuffer();
+        }
+        notifySelection();
+        return true;
     }
 
     @Override
     public boolean setSelection(int start, int end) {
-        return changed(super.setSelection(start, end));
+        if (getEditable().length() > 0) {
+            return super.setSelection(start, end);
+        }
+        return true;
     }
 
     @Override
     public boolean deleteSurroundingText(int beforeLength, int afterLength) {
-        int missing = beforeLength - Math.max(Selection.getSelectionStart(getEditable()), 0);
-        boolean done = changed(super.deleteSurroundingText(beforeLength, afterLength));
-        backspace(missing);
-        return done;
+        delete(beforeLength, afterLength);
+        return true;
     }
 
     @Override
     public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
-        Editable text = getEditable();
-        int end = Math.max(Selection.getSelectionStart(text), 0);
-        int missing = beforeLength - Character.codePointCount(text, 0, end);
-        boolean done = changed(super.deleteSurroundingTextInCodePoints(beforeLength, afterLength));
-        backspace(missing);
-        return done;
+        delete(beforeLength, afterLength);
+        return true;
     }
 
     @Override
     public boolean performEditorAction(int action) {
-        sync();
+        finishComposingText();
         send(ENTER, "");
         return true;
     }
@@ -112,19 +137,20 @@ final class WincInputConnection extends BaseInputConnection {
         if (!enter && code != KeyEvent.KEYCODE_DEL && name == null && !character) {
             return super.sendKeyEvent(event);
         }
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            return true;
+        }
         if (event.getAction() != KeyEvent.ACTION_DOWN) {
             return true;
         }
         if (enter) {
-            sync();
-            send(ENTER, "");
+            performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         } else if (code == KeyEvent.KEYCODE_DEL) {
-            deleteSurroundingText(1, 0);
+            delete(1, 0);
         } else if (name != null) {
             finishComposingText();
             send(KEY, name);
         } else {
-            finishComposingText();
             commitText(new String(Character.toChars(c)), 1);
         }
         return true;
@@ -162,55 +188,64 @@ final class WincInputConnection extends BaseInputConnection {
 
     @Override
     public void closeConnection() {
-        super.closeConnection();
-        sync();
-    }
-
-    /** 不在批量编辑中时同步缓冲，并原样返回 `result`。 */
-    private boolean changed(boolean result) {
-        if (batch == 0) {
-            sync();
+        if (view.active) {
+            finishComposingText();
         }
-        return result;
+        reset();
+        super.closeConnection();
     }
 
-    /** 缓冲中光标前缺少的 `count` 个字符各转为一次退格。 */
-    private void backspace(int count) {
-        for (int i = 0; i < count; i++) {
+    /** 先删组字文字，组字不够删的部分各转为一次文档退格；`afterLength` 转为向前删除键。 */
+    private void delete(int beforeLength, int afterLength) {
+        int remaining = Math.max(0, beforeLength);
+        if (!preedit.isEmpty()) {
+            int chars = preedit.codePointCount(0, preedit.length());
+            int take = Math.min(chars, remaining);
+            String next = "";
+            if (take > 0) {
+                int endIndex = preedit.offsetByCodePoints(0, chars - take);
+                next = preedit.substring(0, endIndex);
+            }
+            remaining -= take;
+            preedit = next;
+            syncBufferToPreedit();
+            send(PREEDIT, next);
+        }
+        for (int i = 0; i < remaining; i++) {
             send(BACKSPACE, "");
         }
+        int after = Math.max(0, afterLength);
+        for (int i = 0; i < after; i++) {
+            send(KEY, "delete");
+        }
+        notifySelection();
     }
 
-    /**
-     * 把组字范围以外的文字提交给应用并从缓冲中移除，把正在组字的文字作为预编辑文字送出，
-     * 再告知输入法新的状态。
-     */
-    private void sync() {
-        Editable text = getEditable();
-        int start = getComposingSpanStart(text);
-        int end = getComposingSpanEnd(text);
-        String composing = "";
-        if (start >= 0 && end > start) {
-            composing = text.subSequence(start, end).toString();
-            if (start > 0) {
-                send(COMMIT, text.subSequence(0, start).toString());
-                text.delete(0, start);
-            }
-        } else if (text.length() > 0) {
-            send(COMMIT, text.toString());
-            text.clear();
-            Selection.setSelection(text, 0);
+    private void syncBufferToPreedit() {
+        Editable buffer = getEditable();
+        buffer.clear();
+        if (!preedit.isEmpty()) {
+            buffer.append(preedit);
+            Selection.setSelection(buffer, preedit.length(), preedit.length());
+            buffer.setSpan(this, 0, preedit.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        if (!composing.equals(preedit)) {
-            preedit = composing;
-            send(PREEDIT, composing);
+    }
+
+    private void clearBuffer() {
+        Editable buffer = getEditable();
+        if (buffer.length() > 0) {
+            buffer.clear();
         }
+    }
+
+    private void notifySelection() {
+        int len = preedit.length();
         view.imm.updateSelection(
                 view,
-                Selection.getSelectionStart(text),
-                Selection.getSelectionEnd(text),
-                getComposingSpanStart(text),
-                getComposingSpanEnd(text));
+                len,
+                len,
+                len > 0 ? 0 : -1,
+                len > 0 ? len : -1);
     }
 
     private void send(int kind, String text) {

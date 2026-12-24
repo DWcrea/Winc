@@ -635,6 +635,10 @@ impl App {
         use winit::event::Ime;
         use winit::keyboard::NamedKey;
         match input {
+            AndroidInput::Insets => {
+                self.relayout();
+                self.request_redraw();
+            }
             AndroidInput::Back => self.android_back(),
             AndroidInput::Commit(text) => self.on_ime(Ime::Commit(text)),
             AndroidInput::Preedit(text) => {

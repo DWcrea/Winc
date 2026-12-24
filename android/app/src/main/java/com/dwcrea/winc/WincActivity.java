@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
@@ -11,7 +12,6 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
-import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -21,6 +21,9 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -28,8 +31,9 @@ import java.util.List;
  * Winc 的 Activity：承载原生窗口，并提供输入法连接、返回键、系统栏边距与文件选择。
  *
  * <p>软键盘由 {@link WincInputView} 接入：输入法提交的文字、组字文字和退格、回车、方向键等
- * 编辑键经原生回调送回 Rust。系统栏、刘海和输入法占去的区域通过收缩 {@link SurfaceView}
- * 让出，原生窗口随之缩小，界面按新的窗口大小重新排版。
+ * 编辑键经原生回调送回 Rust。Android 17 强制边到边绘制，渲染直接占用整个窗口 Surface（没有
+ * 子 SurfaceView 可收缩），因此系统栏、刘海、手势条与输入法边距经原生回调送进 Rust，由布局
+ * 按安全区自行内缩。
  *
  * <p>文件与目录选择使用系统的存储访问框架（SAF），选中的项目转换为本机路径交回 Rust：
  * 「所有文件访问」权限用于读写选中的目录，Android 10 及以下改用运行时存储权限。
@@ -46,8 +50,6 @@ public class WincActivity extends NativeActivity {
     private static final int REQUEST_STORAGE = 0x5702;
 
     private WincInputView input;
-    /** 最近一次找到的原生窗口视图。 */
-    private View surface;
     /** 正在进行的系统选择；没有时为 -1。 */
     private int pendingMode = -1;
     /** 另存为的默认文件名与各选择允许的扩展名（逗号分隔）。 */
@@ -213,14 +215,17 @@ public class WincActivity extends NativeActivity {
     @SuppressWarnings("deprecation")
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQUEST_PICK) {
+            int mode = pendingMode;
             pendingMode = -1;
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
                 pickedPath(null);
                 return;
             }
-            String path = uriToPath(data.getData());
+            String path = uriToPath(data.getData(), mode);
             if (path == null) {
-                failPending("只能选择「内部存储」中的文件或目录");
+                failPending(mode == MODE_FOLDER
+                        ? "只能选择可直接访问的本地目录"
+                        : "无法打开所选文件");
                 return;
             }
             pickedPath(path);
@@ -270,11 +275,27 @@ public class WincActivity extends NativeActivity {
         pickFailed(message == null ? "" : message);
     }
 
-    /** 把系统选择器返回的 URI 换成本机路径；无法转换时返回 `null`。 */
-    private String uriToPath(Uri uri) {
+    /**
+     * 把系统选择器返回的 URI 换成本机路径：能映射到本地真实文件时原地打开；来自「下载内容」
+     * 等 Provider 的非路径 URI 复制到应用私有目录后打开（目录选择不做复制）。无法得到路径返回 `null`。
+     */
+    private String uriToPath(Uri uri, int mode) {
+        String direct = directPathOf(uri);
+        if (direct != null && new File(direct).exists()) {
+            return direct;
+        }
+        if (mode == MODE_FOLDER) {
+            return null;
+        }
+        return copyToInternal(uri);
+    }
+
+    /** 把 `file:` 或外部存储文档 URI 换算为文件系统路径，无法直接换算时返回 `null`。 */
+    private String directPathOf(Uri uri) {
         String scheme = uri.getScheme();
         if ("file".equals(scheme)) {
-            return uri.getPath();
+            String p = uri.getPath();
+            return p == null || p.isEmpty() ? null : new File(p).getAbsolutePath();
         }
         if (!"content".equals(scheme)) {
             return null;
@@ -289,7 +310,7 @@ public class WincActivity extends NativeActivity {
         } catch (Exception e) {
             return null;
         }
-        if (docId == null) {
+        if (docId == null || docId.startsWith("msd:") || docId.startsWith("msf:")) {
             return null;
         }
         if (docId.startsWith("raw:")) {
@@ -311,10 +332,49 @@ public class WincActivity extends NativeActivity {
         } else {
             base = "/storage/" + volume;
         }
-        if (!new File(base).exists()) {
+        return relative.isEmpty() ? base : base + "/" + relative;
+    }
+
+    /** 通过内容流把选中的文件复制到应用私有 `files/picked/` 目录，返回本地绝对路径。 */
+    private String copyToInternal(Uri uri) {
+        String name = null;
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[] { "_display_name" }, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex("_display_name");
+                if (idx >= 0) {
+                    name = cursor.getString(idx);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (name != null) {
+            name = new File(name).getName();
+        }
+        if (name == null || name.trim().isEmpty()) {
+            name = "opened.txt";
+        }
+        File dir = new File(getFilesDir(), "picked");
+        if (!dir.exists() && !dir.mkdirs()) {
             return null;
         }
-        return relative.isEmpty() ? base : base + "/" + relative;
+        File target = new File(dir, name);
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             OutputStream out = new FileOutputStream(target)) {
+            if (in == null) {
+                return null;
+            }
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+            out.flush();
+        } catch (Exception e) {
+            return null;
+        }
+        Toast.makeText(this, "所选来源无法直接映射为本地路径，已复制到应用目录打开", Toast.LENGTH_LONG).show();
+        return target.getAbsolutePath();
     }
 
     /** 第一个扩展名对应的 MIME 类型；没有时返回 `null`。 */
@@ -357,7 +417,7 @@ public class WincActivity extends NativeActivity {
         }
     }
 
-    /** 监听系统栏、刘海和软键盘占去的边距，并把原生窗口缩到剩余区域；由原生代码在界面线程外调用。 */
+    /** 监听系统栏、刘海、手势安全区和软键盘占去的边距并上报给原生布局；由原生代码在界面线程外调用。 */
     public void watchInsets() {
         runOnUiThread(() -> {
             View decor = getWindow().getDecorView();
@@ -365,60 +425,21 @@ public class WincActivity extends NativeActivity {
                 if (Build.VERSION.SDK_INT >= 30) {
                     int types = WindowInsets.Type.systemBars()
                             | WindowInsets.Type.displayCutout()
-                            | WindowInsets.Type.ime();
+                            | WindowInsets.Type.ime()
+                            | WindowInsets.Type.mandatorySystemGestures();
                     Insets edges = insets.getInsets(types);
                     int imeVisible = insets.isVisible(WindowInsets.Type.ime()) ? 1 : 0;
                     insetsChanged(edges.left, edges.top, edges.right, edges.bottom, imeVisible);
-                    fitSurface(edges.left, edges.top, edges.right, edges.bottom);
                 } else {
                     int left = insets.getSystemWindowInsetLeft();
                     int top = insets.getSystemWindowInsetTop();
                     int right = insets.getSystemWindowInsetRight();
                     int bottom = insets.getSystemWindowInsetBottom();
                     insetsChanged(left, top, right, bottom, -1);
-                    fitSurface(left, top, right, bottom);
                 }
                 return view.onApplyWindowInsets(insets);
             });
             decor.requestApplyInsets();
         });
-    }
-
-    /** 把原生窗口视图按边距收缩，剩余区域仍由它占满。 */
-    private void fitSurface(int left, int top, int right, int bottom) {
-        if (surface == null) {
-            surface = findSurface(getWindow().getDecorView());
-        }
-        if (surface == null) {
-            return;
-        }
-        ViewGroup.LayoutParams params = surface.getLayoutParams();
-        if (!(params instanceof ViewGroup.MarginLayoutParams)) {
-            return;
-        }
-        ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) params;
-        if (margins.leftMargin == left && margins.topMargin == top
-                && margins.rightMargin == right && margins.bottomMargin == bottom) {
-            return;
-        }
-        margins.setMargins(left, top, right, bottom);
-        surface.setLayoutParams(margins);
-    }
-
-    /** 在视图树中寻找承载原生窗口的 {@link SurfaceView}。 */
-    private static View findSurface(View view) {
-        if (view instanceof SurfaceView) {
-            return view;
-        }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                View found = findSurface(group.getChildAt(i));
-                if (found != null) {
-                    return found;
-                }
-            }
-        }
-        return null;
     }
 }

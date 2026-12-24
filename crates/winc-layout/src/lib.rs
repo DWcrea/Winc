@@ -260,6 +260,64 @@ impl Layout {
         }
     }
 
+    /// 将已经计算好的布局整体平移 `(dx, dy)`（例如 Android 系统安全区左上角偏移）。
+    /// 空矩形保持原位；原本隐藏在工作区左侧（右端不大于 0）的侧栏保持在屏幕左侧之外。
+    pub fn offset(&mut self, dx: f32, dy: f32) {
+        let hidden_sidebar = self.sidebar.right() <= 0.0;
+        let shift = |r: &mut Rect| {
+            if r.w > 0.0 || r.h > 0.0 {
+                r.x += dx;
+                r.y += dy;
+            }
+        };
+        for r in [
+            &mut self.window,
+            &mut self.sidebar,
+            &mut self.sidebar_header,
+            &mut self.tree,
+            &mut self.outline,
+            &mut self.tree_filter,
+            &mut self.splitter,
+            &mut self.sidebar_button,
+            &mut self.top_bar,
+            &mut self.controls_left,
+            &mut self.controls,
+            &mut self.tabs,
+            &mut self.plugin_toolbar,
+            &mut self.preview,
+            &mut self.terminal_return,
+            &mut self.split,
+            &mut self.split_divider,
+            &mut self.editor,
+            &mut self.gutter,
+            &mut self.text,
+            &mut self.minimap,
+            &mut self.search,
+            &mut self.picker,
+            &mut self.status,
+            &mut self.terminal,
+            &mut self.terminal_divider,
+            &mut self.other_terminal,
+            &mut self.other_terminal_divider,
+            &mut self.column,
+            &mut self.git_panel,
+            &mut self.git_divider,
+        ] {
+            shift(r);
+        }
+        for r in &mut self.bar_buttons {
+            shift(r);
+        }
+        if hidden_sidebar {
+            self.sidebar.x = -self.sidebar.w - 8.0;
+            self.sidebar_header.x = self.sidebar.x;
+            self.tree.x = self.sidebar.x;
+            self.outline.x = self.sidebar.x;
+            self.tree_filter.x = self.sidebar.x;
+            self.splitter.x = self.sidebar.right();
+        }
+    }
+
     /// 在前台窗格的编辑区上沿留出插件工具栏，保持编辑区下沿不变。
     pub fn reserve_plugin_toolbar(&mut self) {
         let editor = self.editor;

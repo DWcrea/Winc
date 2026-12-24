@@ -64,9 +64,21 @@ impl App {
             false => (0.0, 0.0),
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        // Android 17 强制边到边绘制：把安全区边距（物理像素）换算为逻辑像素后收缩并平移根布局，
+        // 让顶栏、标签栏、状态栏避开状态栏、挖孔、导航手势条和软键盘。
+        #[cfg(target_os = "android")]
+        let insets = {
+            let [l, t, r, b] = crate::android::insets();
+            let s = (scale as f32).max(0.1);
+            [l as f32 / s, t as f32 / s, r as f32 / s, b as f32 / s]
+        };
+        #[cfg(not(target_os = "android"))]
+        let insets = [0.0f32; 4];
+        let safe_w = (w - insets[0] - insets[2]).max(0.0);
+        let safe_h = (h - insets[1] - insets[3]).max(0.0);
         self.layout = Layout::compute(
-            w,
-            h,
+            safe_w,
+            safe_h,
             panel,
             shown,
             rows,
@@ -74,6 +86,7 @@ impl App {
             status_height,
             self.left_end(),
         );
+        self.layout.offset(insets[0], insets[1]);
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
@@ -110,12 +123,12 @@ impl App {
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         if self.overlays.picker.open {
             let bar = self.layout.plugin_toolbar;
-            let top = if bar.y == TOP_BAR_END {
+            let top = if bar.h > 0.0 {
                 bar.bottom()
             } else {
-                TOP_BAR_END
+                self.layout.top_bar.bottom()
             };
-            let room = (h - status_height - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
+            let room = (self.layout.status.y - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
             self.layout
                 .place_picker(self.overlays.picker.hits.len().clamp(1, most), top);

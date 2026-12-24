@@ -105,7 +105,7 @@ impl App {
         let top = if self.is_settings_window() {
             window.y + (winc_theme::SETTINGS_HEADER - BUTTON) / 2.0
         } else {
-            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
+            window.y + ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
         };
         // 一组按钮的矩形：`x` 是这一组最左边一个按钮的左边缘。
         let group = |controls: &[WindowControl], x: f32| {

@@ -24,6 +24,8 @@ use crate::winc::{Envelope, Recipient};
 /// 系统输入法经 Java 层的输入连接送来的输入。
 #[derive(Debug)]
 pub(crate) enum AndroidInput {
+    /// 系统安全区边距发生变化（状态栏、挖孔、导航栏或软键盘高度变化），需要重新布局。
+    Insets,
     /// 系统返回键（Android 13 及以上经 `OnBackInvokedCallback` 送入）。
     Back,
     /// 输入法提交的文字。
@@ -234,12 +236,27 @@ fn insets_changed<'local>(
     bottom: jint,
     ime_visible: jint,
 ) -> jni::errors::Result<()> {
-    *INSETS.lock().unwrap_or_else(|e| e.into_inner()) = Some([left, top, right, bottom]);
+    let edges = [left, top, right, bottom];
+    let changed = {
+        let mut slot = INSETS.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = *slot;
+        *slot = Some(edges);
+        prev != Some(edges)
+    };
     if ime_visible >= 0 {
         IME_VISIBLE.store(ime_visible != 0, Ordering::Relaxed);
         INSETS_KNOWN.store(true, Ordering::Relaxed);
     }
+    if changed {
+        dispatch(AndroidInput::Insets);
+    }
     Ok(())
+}
+
+/// 最新一次收到的系统安全区边距（物理像素）：左、上、右、下；未收到时全为 0。
+pub(crate) fn insets() -> [i32; 4] {
+    let guard = INSETS.lock().unwrap_or_else(|e| e.into_inner());
+    (*guard).unwrap_or([0; 4])
 }
 
 /// 系统选择器返回了选中的本机路径；`path` 为 `None` 表示用户取消。

@@ -32,12 +32,16 @@ const DROPDOWN_H: f32 = 26.0;
 const SETUP_BUTTON_H: f32 = 28.0;
 /// 「首次设置」标题块的高度（逻辑像素）：应用名 34、说明 20，再留 2 的间隔。
 const SETUP_TITLE_H: f32 = 56.0;
-/// 窗口过矮时行高收缩的下限（逻辑像素）：分段控件高 28，上下各留 1。
-const SETUP_ROW_MIN: f32 = 30.0;
+/// 窗口过矮时行高收缩的下限（逻辑像素）：窄行时分段控件、下拉框与开关随之下调高度。
+const SETUP_ROW_MIN: f32 = 24.0;
 /// 窗口过矮时两段之间空隙收缩的下限（逻辑像素）。
-const SETUP_GAP_MIN: f32 = 6.0;
+const SETUP_GAP_MIN: f32 = 4.0;
 /// 窗口过矮时「从本机导入」小标题收缩后的高度（逻辑像素）。
-const SETUP_HEADING_MIN: f32 = 24.0;
+const SETUP_HEADING_MIN: f32 = 18.0;
+/// 窗口过矮时标题块收缩的下限（逻辑像素）：只显示标题，隐藏副标题说明。
+const SETUP_TITLE_MIN: f32 = 30.0;
+/// 窗口过矮时底部按钮高度收缩的下限（逻辑像素）。
+const SETUP_BUTTON_MIN: f32 = 22.0;
 /// 启动动画中窗口中央应用图标的边长（逻辑像素）。
 const SPLASH_LOGO: f32 = 96.0;
 /// 结束首次设置的过渡中，开始页淡入时自下而上移动的距离（逻辑像素）。
@@ -394,39 +398,80 @@ fn draw_setup_page(app: &mut App, frame: &mut Frame<'_>, keys: bool, rise: f32) 
 
 /// 「首次设置」两页共用的纵向尺寸。
 struct SetupFit {
+    /// 标题块高度；窗口足够高时为 [`SETUP_TITLE_H`]，过矮时收缩并隐藏副标题。
+    title: f32,
     /// 标题块之后的段间距、各行末尾到按钮的间距。
     gap: f32,
     /// 每行的高度（[`SETUP_ROW`] 或收缩后的值）。
     row: f32,
     /// 「从本机导入」小标题的高度；没有小标题时为 0。
     heading: f32,
+    /// 底部按钮的高度。
+    button: f32,
 }
 
 /// 为编辑区 `clip` 中的 `count` 行、高 `heading` 的小标题计算纵向尺寸。
 ///
-/// 编辑区够高时就是默认的 [`GAP`] 与 [`SETUP_ROW`]；不够时先收段间距到 [`SETUP_GAP_MIN`]，
-/// 再压行高到 [`SETUP_ROW_MIN`]，最后压小标题到 [`SETUP_HEADING_MIN`]，使各行与底部按钮都
-/// 留在编辑区内（手机横屏、模拟器的矮窗口）。压到下限仍放不下的极小窗口按下限排。
+/// 编辑区够高时就是默认的 [`GAP`] 与 [`SETUP_ROW`]；不够时依次收段间距、标题块高度、行高、
+/// 小标题与按钮高度，使各行与底部按钮始终留在 `clip` 内（手机横屏、高密度矮窗口）。
 fn setup_fit(clip: Rect, count: f32, heading: f32) -> SetupFit {
-    let avail = clip.h - 32.0;
-    let natural = SETUP_TITLE_H + GAP + count * SETUP_ROW + heading + GAP + SETUP_BUTTON_H;
-    if natural <= avail {
+    let avail = (clip.h - 8.0).max(0.0);
+    let count_nz = count.max(1.0);
+    let total = |t: f32, g: f32, r: f32, h: f32, b: f32| t + 2.0 * g + count * r + h + b;
+    if total(SETUP_TITLE_H, GAP, SETUP_ROW, heading, SETUP_BUTTON_H) <= avail {
         return SetupFit {
+            title: SETUP_TITLE_H,
             gap: GAP,
             row: SETUP_ROW,
             heading,
+            button: SETUP_BUTTON_H,
         };
     }
-    let fixed = SETUP_TITLE_H + SETUP_BUTTON_H;
-    let gap = ((avail - fixed - count * SETUP_ROW - heading) / 2.0).clamp(SETUP_GAP_MIN, GAP);
-    let row = ((avail - fixed - 2.0 * gap - heading) / count.max(1.0))
-        .clamp(SETUP_ROW_MIN, SETUP_ROW);
-    let heading = if heading > 0.0 {
-        (avail - fixed - 2.0 * gap - count * row).clamp(SETUP_HEADING_MIN, heading)
-    } else {
-        0.0
-    };
-    SetupFit { gap, row, heading }
+    let gap = SETUP_GAP_MIN;
+    let mut button = SETUP_BUTTON_H;
+    let mut title = SETUP_TITLE_H;
+    let mut row = SETUP_ROW;
+    let mut head = heading;
+    if total(title, gap, row, head, button) > avail {
+        title = (avail - 2.0 * gap - count * row - head - button)
+            .clamp(SETUP_TITLE_MIN, SETUP_TITLE_H);
+    }
+    if total(title, gap, row, head, button) > avail {
+        row = ((avail - title - 2.0 * gap - head - button) / count_nz)
+            .clamp(SETUP_ROW_MIN, SETUP_ROW);
+    }
+    if head > 0.0 && total(title, gap, row, head, button) > avail {
+        head = (avail - title - 2.0 * gap - count * row - button)
+            .clamp(SETUP_HEADING_MIN, heading);
+    }
+    if total(title, gap, row, head, button) > avail {
+        button = (avail - title - 2.0 * gap - count * row - head)
+            .clamp(SETUP_BUTTON_MIN, SETUP_BUTTON_H);
+    }
+    if total(title, gap, row, head, button) > avail {
+        // 极端极矮窗口：把剩余高度按比例分给标题与各行，保证总高度不超过可用高度。
+        let room = (avail - 2.0 * gap - head - button).max(0.0);
+        let weights = title + count * row;
+        if weights > 0.0 {
+            title = room * title / weights;
+            row = (room * count * row / weights) / count_nz;
+        }
+    }
+    SetupFit {
+        title,
+        gap,
+        row,
+        heading: head,
+        button,
+    }
+}
+
+/// 计算首次设置内容块在 `clip` 中的顶边 y，使整体底部始终留在 `clip` 内（至少留 4 像素）。
+fn setup_top(clip: Rect, total: f32, rise: f32) -> f32 {
+    let room = (clip.h - total).max(0.0);
+    let max_offset = if room > 4.0 { room - 4.0 } else { 4.0 };
+    let offset = ((clip.h - total) / 2.0 - 16.0).clamp(4.0, max_offset);
+    (clip.y + (offset + rise).min(max_offset)).round()
 }
 
 /// 绘制只有「首次设置」的开始页，整体下移 `rise`，并登记各控件的点击区域。
@@ -443,14 +488,13 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
 
     let p = &*palette;
     let clip = app.layout.editor;
-    // 标题块的高度（逻辑像素）：应用名 34、说明 20，再留 2 的间隔。
-    let title_h = SETUP_TITLE_H;
     let fit = setup_fit(clip, SETUP_ROWS, 0.0);
+    let title_h = fit.title;
     let rows = SETUP_ROWS * fit.row;
-    let total = title_h + fit.gap + rows + fit.gap + SETUP_BUTTON_H;
+    let total = title_h + fit.gap + rows + fit.gap + fit.button;
     let w = WIDTH.min(clip.w - 48.0).max(0.0);
     let x = (clip.x + (clip.w - w) / 2.0).round();
-    let top = (clip.y + ((clip.h - total) / 2.0 - 24.0).max(16.0) + rise).round();
+    let top = setup_top(clip, total, rise);
     let intro = app.motion.setup_intro.map(|clock| clock.linear());
 
     if let Some(splash) = intro.and_then(crate::app::setup::splash) {
@@ -474,18 +518,20 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
 
     let mut y = top;
     let (alpha, rise) = staging(intro, 0);
-    let title = Rect::new(x + 10.0, y + rise, w, 34.0);
+    let title = Rect::new(x + 10.0, y + rise, w, (title_h - 2.0).max(18.0));
     frame.with_opacity(alpha, |frame| {
-        let size = app.fonts.ui + 13.0;
+        let size = (app.fonts.ui + 13.0).min((title_h - 4.0).max(14.0));
         let name = winc_layout::PRODUCT_NAME;
         crate::view::label(frame, app, size, (title.x, title), name, p.text, clip);
     });
-    let (alpha, rise) = staging(intro, 1);
-    let about = Rect::new(x + 10.0, y + 34.0 + rise, w, 20.0);
-    frame.with_opacity(alpha, |frame| {
-        let text = t!("workspace-start-setup-intro");
-        ui_text_small(frame, app, about.x, about, text, p.text_dim, clip);
-    });
+    if title_h >= 50.0 {
+        let (alpha, rise) = staging(intro, 1);
+        let about = Rect::new(x + 10.0, y + 34.0 + rise, w, 20.0);
+        frame.with_opacity(alpha, |frame| {
+            let text = t!("workspace-start-setup-intro");
+            ui_text_small(frame, app, about.x, about, text, p.text_dim, clip);
+        });
+    }
     y += title_h + fit.gap;
 
     // 第 `index` 行（内容的第 `index + 2` 项）的区域、不透明度和图标的中心。
@@ -576,7 +622,7 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let label = t!("workspace-start-setup-next");
     let width = (frame.measure(Font::ui(app.fonts.ui), label) + 32.0).round();
     let top = y + rows + fit.gap + rise;
-    let button = Rect::new(x + w - 6.0 - width, top, width, SETUP_BUTTON_H);
+    let button = Rect::new(x + w - 6.0 - width, top, width, fit.button);
     let action = StartAction::SetupNext;
     let hovered = app.pointer.hover == Hover::Start(action);
     frame.with_opacity(alpha, |frame| {
@@ -606,23 +652,25 @@ fn draw_setup_keys(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let p = &*app.palette;
     let clip = app.layout.editor;
     let sources: Vec<String> = (app.setup.sources.iter()).map(|s| s.name.clone()).collect();
-    let title_h = SETUP_TITLE_H;
     let heading_h = if sources.is_empty() { 0.0 } else { 32.0 };
     let count = Preset::ALL.len() + sources.len();
     let fit = setup_fit(clip, count as f32, heading_h);
+    let title_h = fit.title;
     let rows = count as f32 * fit.row + fit.heading;
-    let total = title_h + fit.gap + rows + fit.gap + SETUP_BUTTON_H;
+    let total = title_h + fit.gap + rows + fit.gap + fit.button;
     let w = WIDTH.min(clip.w - 48.0).max(0.0);
     let x = (clip.x + (clip.w - w) / 2.0).round();
-    let mut y = (clip.y + ((clip.h - total) / 2.0 - 24.0).max(16.0) + rise).round();
+    let mut y = setup_top(clip, total, rise);
 
-    let title = Rect::new(x + 10.0, y, w, 34.0);
-    let size = app.fonts.ui + 13.0;
+    let title = Rect::new(x + 10.0, y, w, (title_h - 2.0).max(18.0));
+    let size = (app.fonts.ui + 13.0).min((title_h - 4.0).max(14.0));
     let heading = t!("workspace-start-keymap-title");
     crate::view::label(frame, app, size, (title.x, title), heading, p.text, clip);
-    let about = Rect::new(x + 10.0, y + 34.0, w, 20.0);
-    let text = t!("workspace-start-keymap-intro");
-    ui_text_small(frame, app, about.x, about, text, p.text_dim, clip);
+    if title_h >= 50.0 {
+        let about = Rect::new(x + 10.0, y + 34.0, w, 20.0);
+        let text = t!("workspace-start-keymap-intro");
+        ui_text_small(frame, app, about.x, about, text, p.text_dim, clip);
+    }
     y += title_h + fit.gap;
     let list = y;
 
@@ -630,7 +678,7 @@ fn draw_setup_keys(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     for i in 0..count {
         let imported = i >= Preset::ALL.len();
         if i == Preset::ALL.len() {
-            let line = Rect::new(x + 10.0, y + 8.0, w, fit.heading - 8.0);
+            let line = Rect::new(x + 10.0, y, w, fit.heading.max(4.0));
             let text = t!("workspace-start-keymap-import");
             ui_text_small(frame, app, line.x, line, text, p.text_dim, clip);
             y += fit.heading;
@@ -676,7 +724,7 @@ fn draw_setup_keys(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         ),
     ] {
         let width = (frame.measure(Font::ui(app.fonts.ui), label) + 32.0).round();
-        let button = Rect::new(right - width, top, width, SETUP_BUTTON_H);
+        let button = Rect::new(right - width, top, width, fit.button);
         let hovered = app.pointer.hover == Hover::Start(action);
         draw_action_button(app, frame, button, label, role, true, hovered);
         app.hits.start.push((button, action));
@@ -704,11 +752,12 @@ fn draw_dropdown(
     let room = (right - label_end - 8.0 - padding).max(0.0);
     let text = truncate_end(frame, text, app.fonts.ui, room);
     let width = (padding + frame.measure(Font::ui(app.fonts.ui), &text)).round();
+    let dropdown_h = DROPDOWN_H.min((row.h - 2.0).max(18.0));
     let control = Rect::new(
         right - width,
-        (row.y + (row.h - DROPDOWN_H) / 2.0).round(),
+        (row.y + (row.h - dropdown_h) / 2.0).round(),
         width,
-        DROPDOWN_H,
+        dropdown_h,
     );
     let hovered = app.pointer.hover == Hover::Start(action);
     crate::view::controls::popup_value(app, frame, control, &text, false, hovered, clip);
@@ -734,11 +783,12 @@ fn draw_segments(
         .fold(0.0, f32::max);
     let segment_w = (widest + SEGMENT_PAD * 2.0).round();
     let width = segment_w * options.len() as f32 + 4.0;
+    let seg_h = SEGMENTS_H.min((row.h - 2.0).max(18.0));
     let track = Rect::new(
         row.right() - 6.0 - width,
-        (row.y + (row.h - SEGMENTS_H) / 2.0).round(),
+        (row.y + (row.h - seg_h) / 2.0).round(),
         width,
-        SEGMENTS_H,
+        seg_h,
     );
     let segment = |index: usize| {
         Rect::new(
