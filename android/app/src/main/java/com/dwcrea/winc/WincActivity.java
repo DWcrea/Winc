@@ -11,7 +11,6 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
-import android.view.KeyEvent;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -58,8 +57,8 @@ public class WincActivity extends NativeActivity {
     /** 系统返回键：软键盘打开时先收起键盘，否则把 Esc 交给应用。 */
     private static native void backEvent();
 
-    /** 系统栏、刘海与输入法占去的边距（物理像素）：左、上、右、下。 */
-    private static native void insetsChanged(int left, int top, int right, int bottom);
+    /** 系统栏、刘海与输入法占去的边距（物理像素）：左、上、右、下；imeVisible 为 1 表示软键盘可见，-1 表示无法查询。 */
+    private static native void insetsChanged(int left, int top, int right, int bottom, int imeVisible);
 
     /** 系统选择器选中的本机路径；`null` 表示取消。 */
     private static native void pickedPath(String path);
@@ -349,32 +348,13 @@ public class WincActivity extends NativeActivity {
         return list.toArray(new String[0]);
     }
 
-    /** 系统返回键。 */
+    /** 系统返回键（Android 13 及以上由 OnBackInvokedCallback 调用；低版本经原生输入队列由 Rust 处理）。 */
     private void onBack() {
-        if (input != null && input.isActive()) {
-            input.setActive(false);
-        } else {
+        try {
             backEvent();
+        } catch (UnsatisfiedLinkError ignored) {
+            // 原生库尚未完成注册时忽略极早期的返回事件。
         }
-    }
-
-    /** Android 13 以下（或未启用预测性返回时）的返回键入口。 */
-    @Override
-    @SuppressWarnings("deprecation")
-    public void onBackPressed() {
-        onBack();
-    }
-
-    /** Android 12 及以下的返回键先派给原生窗口：在原生代码之前接管，走同一个返回逻辑。 */
-    @Override
-    public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT < 33) {
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                onBack();
-            }
-            return true;
-        }
-        return super.dispatchKeyEvent(event);
     }
 
     /** 监听系统栏、刘海和软键盘占去的边距，并把原生窗口缩到剩余区域；由原生代码在界面线程外调用。 */
@@ -387,14 +367,15 @@ public class WincActivity extends NativeActivity {
                             | WindowInsets.Type.displayCutout()
                             | WindowInsets.Type.ime();
                     Insets edges = insets.getInsets(types);
-                    insetsChanged(edges.left, edges.top, edges.right, edges.bottom);
+                    int imeVisible = insets.isVisible(WindowInsets.Type.ime()) ? 1 : 0;
+                    insetsChanged(edges.left, edges.top, edges.right, edges.bottom, imeVisible);
                     fitSurface(edges.left, edges.top, edges.right, edges.bottom);
                 } else {
                     int left = insets.getSystemWindowInsetLeft();
                     int top = insets.getSystemWindowInsetTop();
                     int right = insets.getSystemWindowInsetRight();
                     int bottom = insets.getSystemWindowInsetBottom();
-                    insetsChanged(left, top, right, bottom);
+                    insetsChanged(left, top, right, bottom, -1);
                     fitSurface(left, top, right, bottom);
                 }
                 return view.onApplyWindowInsets(insets);

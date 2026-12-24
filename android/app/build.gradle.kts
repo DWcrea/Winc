@@ -10,6 +10,8 @@ val rustPackage = "winc-android"
 val abis = providers.gradleProperty("winc.abis").get().split(',').map(String::trim)
 val minimumSdk = 26
 val rustLibraries = layout.buildDirectory.dir("rust").get().asFile
+// CI 将 ANDROID_DEBUG_KEYSTORE_BASE64 解码到此处；存在时显式用于 debug 签名。
+val debugKeystore = rootDir.resolve("debug.keystore")
 
 // Release 签名从本目录的 keystore.properties 读取（存在时）；不要提交该文件。
 val keystore = rootDir.resolve("keystore.properties").takeIf(File::exists)?.let { file ->
@@ -25,8 +27,8 @@ android {
         applicationId = "com.dwcrea.winc"
         minSdk = minimumSdk
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.3.1030-m2"
+        versionCode = 3
+        versionName = "0.3.1030-m3"
         ndk {
             abiFilters += abis
         }
@@ -44,6 +46,15 @@ android {
     }
 
     signingConfigs {
+        if (debugKeystore.exists()) {
+            getByName("debug").apply {
+                storeFile = debugKeystore
+                storeType = "PKCS12"
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         keystore?.let { properties ->
             create("release") {
                 storeFile = rootDir.resolve(properties.getProperty("storeFile"))

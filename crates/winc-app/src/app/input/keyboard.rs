@@ -74,10 +74,26 @@ impl App {
         self.settle_tree();
     }
 
+    /// Android 系统返回键：软键盘打开时先收起键盘，否则作为 `Esc` 交给应用关闭浮层或菜单。
+    #[cfg(target_os = "android")]
+    pub(in crate::app) fn android_back(&mut self) {
+        if crate::android::soft_keyboard_visible() {
+            crate::android::hide_soft_keyboard();
+            return;
+        }
+        self.on_key(&crate::keyevent::KeyEvent::named(NamedKey::Escape));
+    }
+
     /// [`Self::on_key`] 中按键本身的处理。
     fn key_pressed(&mut self, event: &KeyEvent) {
         self.track_tap(&event.logical_key, event.state, event.repeat);
         if event.state != ElementState::Pressed {
+            return;
+        }
+        // Android 12 及以下返回键经原生输入队列送达，winit 将其映射为 BrowserBack。
+        #[cfg(target_os = "android")]
+        if matches!(event.logical_key, Key::Named(NamedKey::BrowserBack)) {
+            self.android_back();
             return;
         }
         // 模态提示框先于下层的筛选、取色和拖动处理按键。

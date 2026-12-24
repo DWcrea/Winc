@@ -10,6 +10,9 @@ impl App {
     ///
     /// 左键按在按钮上时先不执行，留到松开（见 [`App::release_button`]）。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        // Android：点击（含触摸点按合成的鼠标按下）时解除返回键收起软键盘的抑制。
+        #[cfg(target_os = "android")]
+        crate::android::clear_ime_hidden();
         // 上一次按下没有收到松开：不再等它。
         self.pointer.deferred_press = None;
         if button == MouseButton::Left && self.defers_press() {

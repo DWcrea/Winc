@@ -24,6 +24,8 @@ use crate::winc::{Envelope, Recipient};
 /// 系统输入法经 Java 层的输入连接送来的输入。
 #[derive(Debug)]
 pub(crate) enum AndroidInput {
+    /// 系统返回键（Android 13 及以上经 `OnBackInvokedCallback` 送入）。
+    Back,
     /// 输入法提交的文字。
     Commit(String),
     /// 输入法正在组字的文字（如拼音尚未上屏的部分）。
@@ -55,8 +57,17 @@ static APP: OnceLock<AndroidApp> = OnceLock::new();
 /// Activity 是 `WincActivity`，原生回调方法已注册。
 static ACTIVITY_OK: AtomicBool = AtomicBool::new(false);
 
-/// 焦点是否在可以输入文字的位置，即软键盘是否处于输入状态。
+/// 当前是否已通过 `setTextInput(true)` 让输入视图处于激活状态。
 static TEXT_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 用户刚用返回键收起软键盘：同一输入焦点保持期间不自动再弹出，直到焦点切换或再次点击。
+static IME_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// 系统软键盘窗口当前是否可见（由 `insets_changed` 上报）。
+static IME_VISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// 是否收到过有效的系统软键盘可见性上报；收到后 [`soft_keyboard_visible`] 以 `IME_VISIBLE` 为准。
+static INSETS_KNOWN: AtomicBool = AtomicBool::new(false);
 
 /// 最新一次收到的系统栏、刘海与输入法边距（物理像素）：左、上、右、下。
 static INSETS: Mutex<Option<[i32; 4]>> = Mutex::new(None);
@@ -79,10 +90,10 @@ const BACK_EVENT: NativeMethod = native_method! {
     static fn back_event() -> (),
 };
 
-/// 实现 `WincActivity.insetsChanged(int, int, int, int)`。
+/// 实现 `WincActivity.insetsChanged(int, int, int, int, int)`。
 #[allow(deprecated)]
 const INSETS_CHANGED: NativeMethod = native_method! {
-    static fn insets_changed(left: jint, top: jint, right: jint, bottom: jint) -> (),
+    static fn insets_changed(left: jint, top: jint, right: jint, bottom: jint, ime_visible: jint) -> (),
 };
 
 /// 实现 `WincActivity.pickedPath(String)`：系统选择器选中的本机路径，`null` 表示取消。
@@ -206,13 +217,14 @@ fn text_event<'local>(
     Ok(())
 }
 
-/// 系统返回键：当前没有弹出菜单、对话框需要关闭时作为 `Esc` 交给应用。
+/// 系统返回键（Android 13 及以上）：送回事件循环，与原生输入队列里的返回键走同一处理。
 fn back_event<'local>(_env: &mut Env<'local>, _class: JClass<'local>) -> jni::errors::Result<()> {
-    dispatch(AndroidInput::Key(AndroidKey::Escape));
+    dispatch(AndroidInput::Back);
     Ok(())
 }
 
 /// 记录系统栏、刘海与输入法占去的边距；`WincActivity` 同时已按它收缩了原生窗口。
+/// `ime_visible` 为 1 表示软键盘窗口可见，0 表示不可见，负数表示该系统版本无法查询。
 fn insets_changed<'local>(
     _env: &mut Env<'local>,
     _class: JClass<'local>,
@@ -220,8 +232,13 @@ fn insets_changed<'local>(
     top: jint,
     right: jint,
     bottom: jint,
+    ime_visible: jint,
 ) -> jni::errors::Result<()> {
     *INSETS.lock().unwrap_or_else(|e| e.into_inner()) = Some([left, top, right, bottom]);
+    if ime_visible >= 0 {
+        IME_VISIBLE.store(ime_visible != 0, Ordering::Relaxed);
+        INSETS_KNOWN.store(true, Ordering::Relaxed);
+    }
     Ok(())
 }
 
@@ -299,14 +316,18 @@ pub(crate) fn pick(kind: Pick, mode: i32, file_name: &str, extensions: &[&str]) 
 /// 让软键盘的显示状态与输入焦点一致。
 ///
 /// `focused` 为焦点是否在可以输入文字的位置；`switched` 为焦点是否刚从另一个位置移来，
-/// 此时让输入法重新开始组字。返回是否由 Android 的输入法桥接处理。
+/// 此时让输入法重新开始组字并解除返回键收起键盘的抑制。返回是否由 Android 的输入法桥接处理。
 pub(crate) fn sync_text_input(focused: bool, switched: bool) -> bool {
     if !ACTIVITY_OK.load(Ordering::Relaxed) {
         return false;
     }
-    if TEXT_ACTIVE.swap(focused, Ordering::Relaxed) != focused {
-        call_activity_flag(jni_str!("setTextInput"), focused);
-    } else if focused && switched {
+    if switched {
+        IME_HIDDEN.store(false, Ordering::Relaxed);
+    }
+    let active = focused && !IME_HIDDEN.load(Ordering::Relaxed);
+    if TEXT_ACTIVE.swap(active, Ordering::Relaxed) != active {
+        call_activity_flag(jni_str!("setTextInput"), active);
+    } else if active && switched {
         with_activity(|env, activity| {
             env.call_method(
                 activity,
@@ -318,6 +339,30 @@ pub(crate) fn sync_text_input(focused: bool, switched: bool) -> bool {
         });
     }
     true
+}
+
+/// 软键盘当前是否显示：优先采用系统边距上报的实际可见性，避免键盘被系统自行收起后误判。
+pub(crate) fn soft_keyboard_visible() -> bool {
+    if INSETS_KNOWN.load(Ordering::Relaxed) {
+        IME_VISIBLE.load(Ordering::Relaxed)
+    } else {
+        TEXT_ACTIVE.load(Ordering::Relaxed)
+    }
+}
+
+/// 收起软键盘但保留输入焦点；在用户切换焦点或再次点击输入位置前不再自动弹出。
+pub(crate) fn hide_soft_keyboard() {
+    IME_HIDDEN.store(true, Ordering::Relaxed);
+    TEXT_ACTIVE.store(false, Ordering::Relaxed);
+    IME_VISIBLE.store(false, Ordering::Relaxed);
+    call_activity_flag(jni_str!("setTextInput"), false);
+}
+
+/// 用户点击了界面：解除返回键收起键盘的抑制，若焦点仍在输入位置则重新允许软键盘弹出。
+pub(crate) fn clear_ime_hidden() {
+    if IME_HIDDEN.swap(false, Ordering::Relaxed) {
+        TEXT_ACTIVE.store(false, Ordering::Relaxed);
+    }
 }
 
 /// 让系统栏（状态栏、导航栏）图标的深浅跟随应用主题：`dark` 为应用是否使用深色主题。

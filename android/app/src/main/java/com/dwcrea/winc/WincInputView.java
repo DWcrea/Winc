@@ -67,13 +67,15 @@ final class WincInputView extends View {
                 imm.restartInput(this);
             }
             imm.showSoftInput(this, 0);
-        } else if (active) {
-            active = false;
-            if (connection != null) {
-                connection.reset();
+        } else {
+            if (active) {
+                active = false;
+                if (connection != null) {
+                    connection.reset();
+                }
+                imm.restartInput(this);
             }
             imm.hideSoftInputFromWindow(getWindowToken(), 0);
-            imm.restartInput(this);
         }
     }
 }

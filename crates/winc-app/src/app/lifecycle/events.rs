@@ -635,6 +635,7 @@ impl App {
         use winit::event::Ime;
         use winit::keyboard::NamedKey;
         match input {
+            AndroidInput::Back => self.android_back(),
             AndroidInput::Commit(text) => self.on_ime(Ime::Commit(text)),
             AndroidInput::Preedit(text) => {
                 let end = text.len();
