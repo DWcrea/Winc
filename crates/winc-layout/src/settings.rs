@@ -660,14 +660,16 @@ pub struct SettingsView<'a> {
 
 /// 返回设置卡片在窗口 `window` 中的位置：从中央移动 `offset`，四周至少留出 `SETTINGS_MARGIN`。
 pub fn settings_card(window: Rect, (dx, dy): (f32, f32)) -> Rect {
-    let w = SETTINGS_W.min(window.w - SETTINGS_MARGIN * 2.0).max(0.0);
-    let h = SETTINGS_H.min(window.h - SETTINGS_MARGIN * 2.0).max(0.0);
+    // 窗口很窄（手机竖屏）时缩小四周留白，让卡片有足够宽度显示分类栏与正文。
+    let margin = SETTINGS_MARGIN.min(window.w * 0.04).max(6.0);
+    let w = SETTINGS_W.min(window.w - margin * 2.0).max(0.0);
+    let h = SETTINGS_H.min(window.h - margin * 2.0).max(0.0);
     // 窗口过小时上下限颠倒，以下限为准，不用 `clamp`。
     let place = |start: f32, span: f32, size: f32, d: f32| {
         let centered = start + (span - size) / 2.0 + d;
         centered
-            .min(start + span - SETTINGS_MARGIN - size)
-            .max(start + SETTINGS_MARGIN)
+            .min(start + span - margin - size)
+            .max(start + margin)
             .round()
     };
     Rect::new(
@@ -781,7 +783,13 @@ impl SettingsLayout {
             settings_card(window, offset)
         };
 
-        let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
+        // 卡片较窄（手机竖屏）时按比例收窄分类栏，把空间留给正文。
+        let nav_w = if card.w < SETTINGS_W {
+            (card.w * 0.38).clamp(108.0, SETTINGS_NAV_W)
+        } else {
+            SETTINGS_NAV_W
+        };
+        let nav = Rect::new(card.x, card.y, nav_w.min(card.w), card.h);
         let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
         let (header, close, search_x) = header::parts(card, right, close_on_left, view);
         // 「语言服务器」「Git」「终端」「调试」「远程」五项的高度按显示比例收放，下方各项随之滑动。

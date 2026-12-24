@@ -135,11 +135,13 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
 
     // 先计算总高度，使整块内容在编辑区内垂直居中，并整体上移 24 逻辑像素
     // （上边距至少 16 逻辑像素）。
-    // 标题块的高度（逻辑像素）：应用名 34、版本号 20，再留 2 的间隔。
-    let title_h = 56.0;
     let actions = actions(app);
-    let actions_h = SECTION_TITLE + actions.len() as f32 * ROW;
-    let available = (editor.h - 16.0 - title_h - GAP - actions_h - GAP - SECTION_TITLE) / ROW;
+    // 窗口过矮（手机横屏）时压缩段间距、小标题和行高，保证四个操作行都能放下。
+    let fit = start_fit(editor.h, actions.len());
+    let actions_h = fit.section + actions.len() as f32 * fit.row;
+    let available = ((editor.h - 16.0 - fit.title - fit.gap - actions_h - fit.gap - fit.section)
+        / fit.row)
+        .max(0.0);
     let fits = available as usize;
     let mut limit = fits.min(MAX_SHOWN);
     // 列不全时末尾加一行「更多…」，打开「打开最近的项目」面板查找其余各项；它占用一行时少列
@@ -151,11 +153,11 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let rows = recent_rows(&app.state, limit);
     let recent = rows.len() + usize::from(more);
     let recent_h = if recent > 0 {
-        GAP + SECTION_TITLE + recent as f32 * ROW
+        fit.gap + fit.section + recent as f32 * fit.row
     } else {
         0.0
     };
-    let total = title_h + GAP + actions_h + recent_h;
+    let total = fit.title + fit.gap + actions_h + recent_h;
     let w = WIDTH.min(editor.w - 48.0).max(0.0);
     let x = (editor.x + (editor.w - w) / 2.0).round();
     let mut y = (editor.y + ((editor.h - total) / 2.0 - 24.0).max(16.0) + rise).round();
@@ -170,15 +172,26 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         p.text,
         editor,
     );
-    let version = Rect::new(title.x, title.bottom(), w, 20.0);
-    let text = t!("workspace-start-version", version = winc_version::VERSION);
-    ui_text_small(frame, app, version.x, version, &text, p.text_dim, editor);
-    y += title_h + GAP;
+    // 标题块收缩到只显示应用名时不再绘制版本号。
+    if fit.title >= 56.0 {
+        let version = Rect::new(title.x, title.bottom(), w, 20.0);
+        let text = t!("workspace-start-version", version = winc_version::VERSION);
+        ui_text_small(frame, app, version.x, version, &text, p.text_dim, editor);
+    }
+    y += fit.title + fit.gap;
 
-    y = section_title(app, frame, t!("workspace-start-section-start"), x, y, w);
+    y = section_title(
+        app,
+        frame,
+        t!("workspace-start-section-start"),
+        x,
+        y,
+        w,
+        fit.section,
+    );
     for (action, key) in actions {
         let label = action_label(action);
-        let row = Rect::new(x, y, w, ROW);
+        let row = Rect::new(x, y, w, fit.row);
         draw_row_bg(app, frame, row, action);
         action_icon(app, frame, action, row);
         ui_text(frame, app, row.x + 36.0, row, label, p.text, editor);
@@ -186,17 +199,17 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
             draw_keycap(app, frame, row.inset(6.0, 0.0), &key, editor);
         }
         app.hits.start.push((row, action));
-        y += ROW;
+        y += fit.row;
     }
 
     if recent == 0 {
         return;
     }
 
-    y += GAP;
+    y += fit.gap;
     let clear = t!("workspace-recent-clear");
     let clear_w = frame.measure(Font::ui(app.fonts.ui_small), clear) + 16.0;
-    let control = Rect::new(x + w - clear_w - 4.0, y, clear_w, SECTION_TITLE);
+    let control = Rect::new(x + w - clear_w - 4.0, y, clear_w, fit.section);
     let action = StartAction::ClearRecent;
     let hovered = app.pointer.hover == Hover::Start(action);
     draw_button(frame, p, control, editor, hovered, false);
@@ -210,12 +223,20 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         editor,
     );
     app.hits.start.push((control, action));
-    y = section_title(app, frame, t!("workspace-start-section-recent"), x, y, w);
+    y = section_title(
+        app,
+        frame,
+        t!("workspace-start-section-recent"),
+        x,
+        y,
+        w,
+        fit.section,
+    );
 
     let parents = app.recent_folder_parents();
     let file_parents = crate::app::parents(&app.state.recent_files);
     for (entry, index) in rows {
-        let row = Rect::new(x, y, w, ROW);
+        let row = Rect::new(x, y, w, fit.row);
         let (open, forget, parent) = match entry {
             Recent::Folder(_) => (
                 StartAction::Recent(index),
@@ -253,7 +274,7 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         // ✕ 只在悬停时显示，但其位置始终预留，名称和路径不会因 ✕ 出现而移动。
         let close = Rect::new(
             row.right() - 4.0 - BUTTON_SMALL,
-            row.y + (ROW - BUTTON_SMALL) / 2.0,
+            row.y + (fit.row - BUTTON_SMALL) / 2.0,
             BUTTON_SMALL,
             BUTTON_SMALL,
         );
@@ -296,11 +317,11 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         // ✕ 的命中区域排在整行之前：二者都包含鼠标时，先匹配到的是 ✕。
         app.hits.start.push((close, forget));
         app.hits.start.push((row, open));
-        y += ROW;
+        y += fit.row;
     }
 
     if more {
-        let row = Rect::new(x, y, w, ROW);
+        let row = Rect::new(x, y, w, fit.row);
         let action = StartAction::MoreRecent;
         draw_row_bg(app, frame, row, action);
         // 放大镜同其他查找入口：面板中可按名称查找全部最近记录。
@@ -863,8 +884,16 @@ fn draw_switch(
 }
 
 /// 绘制一段的小标题，返回其下方内容起始位置的 y 坐标。
-fn section_title(app: &App, frame: &mut Frame<'_>, text: &str, x: f32, y: f32, w: f32) -> f32 {
-    let rect = Rect::new(x + 10.0, y, w, SECTION_TITLE);
+fn section_title(
+    app: &App,
+    frame: &mut Frame<'_>,
+    text: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+) -> f32 {
+    let rect = Rect::new(x + 10.0, y, w, h);
     let p = &*app.palette;
     ui_text_small(
         frame,
@@ -875,7 +904,52 @@ fn section_title(app: &App, frame: &mut Frame<'_>, text: &str, x: f32, y: f32, w
         p.text_dim,
         app.layout.editor,
     );
-    y + SECTION_TITLE
+    y + h
+}
+
+/// 「开始」页在窗口过矮时的纵向尺寸（逻辑像素）。
+struct StartFit {
+    /// 标题块高度：56（应用名与版本号）或 34（只留应用名）。
+    title: f32,
+    /// 段间距。
+    gap: f32,
+    /// 段内小标题的高度。
+    section: f32,
+    /// 每行的高度。
+    row: f32,
+}
+
+/// 为编辑区高 `editor_h`、`actions` 个操作行计算「开始」页的纵向尺寸。
+///
+/// 高度足够时就是默认尺寸；不够时先压缩段间距、小标题与行高，仍放不下再隐藏版本号，
+/// 使手机横屏等矮窗口里四个操作行都能显示（最近列表按剩余空间取舍）。
+fn start_fit(editor_h: f32, actions: usize) -> StartFit {
+    let avail = (editor_h - 16.0).max(0.0);
+    let block = |f: &StartFit| f.title + f.gap + f.section + actions as f32 * f.row;
+    let full = StartFit {
+        title: 56.0,
+        gap: GAP,
+        section: SECTION_TITLE,
+        row: ROW,
+    };
+    if block(&full) <= avail {
+        return full;
+    }
+    let tight = StartFit {
+        title: 56.0,
+        gap: 6.0,
+        section: 20.0,
+        row: 24.0,
+    };
+    if block(&tight) <= avail {
+        return tight;
+    }
+    StartFit {
+        title: 34.0,
+        gap: 4.0,
+        section: 18.0,
+        row: 22.0,
+    }
 }
 
 /// 绘制悬停时的圆角底色，样式与文件树的行相同。
