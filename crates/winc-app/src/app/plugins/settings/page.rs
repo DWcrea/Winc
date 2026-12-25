@@ -72,6 +72,7 @@ impl App {
         {
             self.settings.plugin_list_scroll = Some(self.settings.scroll);
         }
+        self.settings.narrow_detail = true;
         self.settings.plugin_page = Some(folder);
         self.settings.listed.plugin_page = Some(index);
         self.settings.selected = Setting::PluginHeader(index);

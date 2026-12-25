@@ -27,8 +27,8 @@ android {
         applicationId = "com.dwcrea.winc"
         minSdk = minimumSdk
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.3.1030-m5"
+        versionCode = 6
+        versionName = "0.3.1030-m6"
         ndk {
             abiFilters += abis
         }

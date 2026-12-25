@@ -57,8 +57,7 @@ impl KeyEvent {
             .unwrap_or_else(|| self.logical_key.clone())
     }
 
-    /// 构造一个按下的命名键，用于 Android 软键盘送来的退格、回车和方向键等。
-    #[cfg(target_os = "android")]
+    /// 构造一个按下的命名键，用于 Android 软键盘或移动端快捷工具条送来的编辑与导航键。
     pub(crate) fn named(key: winit::keyboard::NamedKey) -> Self {
         use winit::keyboard::{KeyCode, NamedKey, PhysicalKey};
         let code = match key {

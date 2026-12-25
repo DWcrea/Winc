@@ -1292,6 +1292,8 @@ impl App {
 
         match result {
             Ok(()) => {
+                let saved_path = self.editor.document(id).and_then(|d| d.path.clone());
+                self.sync_android_saved_path(saved_path.as_deref());
                 if !quiet {
                     self.flash(t!("workspace-saved", name = name));
                 }
@@ -1350,6 +1352,24 @@ impl App {
                 false
             }
         }
+    }
+
+    /// Android：若刚保存的文件来自 SAF 复制导入或另存为映射，将其写回原 SAF URI；失败时保留本地副本并提示。
+    pub(in crate::app) fn sync_android_saved_path(&mut self, path: Option<&Path>) {
+        #[cfg(target_os = "android")]
+        if let Some(path) = path
+            && let Err(error) = crate::android::sync_saved_file(path)
+        {
+            let name = winc_editor::display_name(path);
+            self.notify(
+                NoticeKind::Error,
+                format!(
+                    "「{name}」已保存到本地副本，但回写原文件失败：{error}。可使用「另存为」导出。"
+                ),
+            );
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = path;
     }
 
     /// 返回活动本地文件的父目录，作为选择目录面板的初始位置。

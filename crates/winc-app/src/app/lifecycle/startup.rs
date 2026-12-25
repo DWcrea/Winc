@@ -245,6 +245,7 @@ impl App {
                 closed: Vec::new(),
             },
             setup: Default::default(),
+            mobile_bar: Default::default(),
             settings: SettingsState::default(),
             format: FormatState::new(formatter()),
             http: Default::default(),

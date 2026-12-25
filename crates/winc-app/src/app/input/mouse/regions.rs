@@ -156,6 +156,7 @@ impl App {
                 | SettingsPart::RequiredInstall(_)
                 | SettingsPart::Switch(_)
                 | SettingsPart::Action(_)
+                | SettingsPart::NavBack
                 | SettingsPart::PluginBack
                 | SettingsPart::PluginMenu(_)
                 | SettingsPart::PluginDoc(..)
@@ -188,7 +189,8 @@ impl App {
             return;
         }
         // 顶部一条的空白处：独立窗口调用系统窗口拖动，浮层卡片拖动卡片，正在编辑的输入框保持不变。
-        if part.is_none() && layout.title_strip().contains(x, y) {
+        // 窄屏单栏模式不拖动卡片，避免触控误拖。
+        if part.is_none() && !layout.narrow && layout.title_strip().contains(x, y) {
             if self.is_settings_window() {
                 if let Some(window) = &self.window.handle {
                     let _ = window.drag_window();
@@ -224,6 +226,9 @@ impl App {
 
         match part {
             Some(SettingsPart::Close) => self.close_settings(),
+            Some(SettingsPart::NavBack) => {
+                self.settings_nav_back();
+            }
             Some(SettingsPart::Page(page)) => self.settings_show_page(page),
             Some(SettingsPart::Reset(setting)) => self.settings_reset(setting),
             Some(SettingsPart::Field(setting)) => {

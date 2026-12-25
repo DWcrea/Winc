@@ -19,6 +19,7 @@ impl App {
         };
         match winc_config::export_config(&config, to) {
             Ok(()) => {
+                self.sync_android_saved_path(Some(to));
                 let name = winc_editor::display_name(to);
                 self.flash(t!("settings-exported", name = name));
             }

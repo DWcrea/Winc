@@ -27,6 +27,8 @@ pub(crate) enum ScrollTarget {
     Picker,
     /// 编辑区的标签栏。
     Tabs,
+    /// Android 移动端编辑快捷工具条。
+    MobileBar,
     /// 提交视图的提交信息框。
     CommitMessage,
     /// 查找条中有多行文字的输入框：`true` 表示替换输入框，否则是查找输入框。
@@ -86,6 +88,7 @@ impl ScrollTarget {
             self,
             Self::Picker
                 | Self::Tabs
+                | Self::MobileBar
                 | Self::Commit
                 | Self::CommitHistory
                 | Self::CommitWorktrees
@@ -195,6 +198,8 @@ impl App {
         }
         if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
+        } else if l.mobile_bar.h > 0.0 && l.mobile_bar.contains(x, y) {
+            ScrollTarget::MobileBar
         } else if self.commit_shown() && self.commit_parts().message.contains(x, y) {
             ScrollTarget::CommitMessage
         } else if self.commit_shown() && in_list(self) {
@@ -310,7 +315,7 @@ impl App {
                 }
             }
             ScrollTarget::Picker if self.overlays.picker.places.is_some() => self.step_places(dy),
-            ScrollTarget::Tabs => self.scroll_pane_by(target, along),
+            ScrollTarget::Tabs | ScrollTarget::MobileBar => self.scroll_pane_by(target, along),
             ScrollTarget::CommitMessage => {
                 // 上限在绘制时按文字的行数收紧。
                 let view = &mut self.git.commit.message.view;
@@ -401,6 +406,7 @@ impl App {
         match target {
             ScrollTarget::Picker => Some(self.overlays.picker.scroll),
             ScrollTarget::Tabs => Some(self.tabs.scroll),
+            ScrollTarget::MobileBar => Some(self.mobile_bar.scroll),
             ScrollTarget::Commit => Some(self.git.commit.scroll),
             ScrollTarget::CommitHistory => Some(self.git.commit.history.scroll),
             ScrollTarget::CommitWorktrees => Some(self.git.commit.worktrees.scroll),
@@ -435,6 +441,7 @@ impl App {
                 rows * PICKER_ROW - picker_span(self)
             }
             ScrollTarget::Tabs => self.tabs.max_scroll(),
+            ScrollTarget::MobileBar => self.mobile_bar.max_scroll,
             ScrollTarget::Commit => self.commit_max_scroll(),
             ScrollTarget::CommitHistory => self.history_max_scroll(),
             ScrollTarget::CommitWorktrees => self.worktree_max_scroll(),
@@ -477,6 +484,7 @@ impl App {
         match target {
             ScrollTarget::Picker => self.overlays.picker.scroll = scroll,
             ScrollTarget::Tabs => self.tabs.scroll = scroll,
+            ScrollTarget::MobileBar => self.mobile_bar.scroll = scroll,
             ScrollTarget::Commit => self.git.commit.scroll = scroll,
             ScrollTarget::CommitHistory => self.git.commit.history.scroll = scroll,
             ScrollTarget::CommitWorktrees => self.git.commit.worktrees.scroll = scroll,

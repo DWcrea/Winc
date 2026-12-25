@@ -57,6 +57,8 @@ pub struct SettingsState {
     ///
     /// 打开时覆盖整个窗口，键盘和鼠标都先交给浮层。
     pub open: bool,
+    /// 窄屏单栏模式下是否已进入分类详情页；打开设置时重置为 `false`（先显示分类列表）。
+    pub narrow_detail: bool,
     /// 是否在用自定义的提交信息提示词；打开浮层时读取一次，绘制时不读磁盘。
     pub(crate) custom_commit_prompt: bool,
     /// 本次打开了只对新终端生效的设置、且已有终端：关闭浮层时提示。
@@ -440,6 +442,7 @@ impl App {
         self.finish_name_input();
 
         self.settings.open = true;
+        self.settings.narrow_detail = false;
         self.sync_settings_listed();
         self.settings.custom_commit_prompt = !matches!(self.read_commit_prompt(), Ok(None));
         self.settings.motion = if self.is_settings_window() {
@@ -566,7 +569,8 @@ impl App {
     /// 不可见的链接不可点击。
     pub(super) fn settings_part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         let layout = self.settings_layout();
-        if layout.page == SettingsPage::Keys
+        if layout.show_detail
+            && layout.page == SettingsPage::Keys
             && !layout.searching
             && let Some(part) = self.keys_part_at(&layout, x, y)
         {
@@ -713,6 +717,7 @@ impl App {
             } else {
                 0.0
             },
+            narrow_detail: self.settings.narrow_detail,
         };
         SettingsLayout::compute(
             self.layout.window,
@@ -880,8 +885,12 @@ impl App {
             self.settings.scroll = 0.0;
             self.settings.error = self.broken_font(page);
         }
+        self.settings.narrow_detail = true;
+        self.settings.cache = None;
+        self.settings.scroll_base = None;
         self.set_recording(false);
-        let focus = if page == SettingsPage::Keys {
+        // Android 上进入快捷键页时不主动把焦点放入搜索框，避免刚切页就弹出软键盘遮挡列表。
+        let focus = if page == SettingsPage::Keys && !cfg!(target_os = "android") {
             Focus::KeySearch
         } else {
             Focus::Settings
@@ -897,6 +906,24 @@ impl App {
             self.plugin_updates_page_opened();
             self.look_up_github_token();
         }
+    }
+
+    /// 窄屏单栏模式下从详情页返回分类列表；宽屏或已在列表页时返回 `false`。
+    pub(in crate::app) fn settings_nav_back(&mut self) -> bool {
+        let layout = self.settings_layout();
+        if !layout.narrow || !self.settings.narrow_detail || self.settings_searching() {
+            return false;
+        }
+        self.settings_leave_field();
+        self.cancel_key_edit();
+        self.set_recording(false);
+        self.settings.narrow_detail = false;
+        self.settings.hover = None;
+        self.settings.cache = None;
+        self.settings.scroll_base = None;
+        self.set_focus(Focus::Settings);
+        self.request_redraw();
+        true
     }
 
     /// 返回快捷键页当前帧的几何布局，内容按搜索框中的文字筛选。

@@ -1048,7 +1048,9 @@ impl App {
             return false;
         }
         if self.settings.keys_query.text().is_empty() {
-            self.close_settings();
+            if !self.settings_nav_back() {
+                self.close_settings();
+            }
         } else {
             self.edit_field(|f| {
                 f.set_text("");

@@ -179,6 +179,42 @@ pub(super) fn draw_breadcrumb(
     if focused {
         outline(frame, p.accent, back, RADIUS_ROW, clip);
     }
+    if layout.narrow {
+        let left_arrow = (back.x + 9.0, back.y + back.h / 2.0);
+        icons::chevron(
+            frame,
+            left_arrow,
+            6.5,
+            icons::Direction::Left,
+            p.accent,
+            back,
+        );
+        ui_text(
+            frame,
+            app,
+            back.x + 17.0,
+            header,
+            layout.page.title(),
+            p.accent,
+            back,
+        );
+        if let Some((name, _)) = app
+            .settings
+            .listed
+            .plugin_page
+            .and_then(|index| app.plugin_row(index))
+        {
+            let left = back.right() + 8.0;
+            let text = ellipsize(
+                frame,
+                name,
+                app.fonts.ui,
+                (clip.right() - left - 4.0).max(0.0),
+            );
+            ui_text(frame, app, left, header, &text, p.text, clip);
+        }
+        return;
+    }
     ui_text(
         frame,
         app,

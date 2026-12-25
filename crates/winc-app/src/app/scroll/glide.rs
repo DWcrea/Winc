@@ -11,9 +11,10 @@ use crate::app::git::commit::COMMIT_ROW;
 use crate::app::scroll::editor::GLIDE_MIN_ROWS;
 
 /// 只保存一个竖直滚动位置的区域，见 [`App::pane_scroll`]；绘制前逐一对齐。
-const PANES: [ScrollTarget; 12] = [
+const PANES: [ScrollTarget; 13] = [
     ScrollTarget::Picker,
     ScrollTarget::Tabs,
+    ScrollTarget::MobileBar,
     ScrollTarget::Commit,
     ScrollTarget::CommitHistory,
     ScrollTarget::CommitWorktrees,

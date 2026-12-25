@@ -138,19 +138,26 @@ impl App {
     }
 
     fn escape_settings(&mut self) {
-        if !self.settings_searching() {
-            if self.close_plugin_settings() {
-                return;
-            }
-            if self.settings.selected.page() == winc_layout::SettingsPage::Plugins
-                && !self.settings.plugin_query.text().is_empty()
-            {
-                self.settings.plugin_query.set_text("");
-                self.set_focus(Focus::PluginSearch);
-                self.plugin_search_changed();
-                self.reset_blink();
-                return;
-            }
+        if self.settings_searching() {
+            self.settings.search.set_text("");
+            self.settings_search_changed();
+            self.set_focus(Focus::Settings);
+            return;
+        }
+        if self.close_plugin_settings() {
+            return;
+        }
+        if self.settings.selected.page() == winc_layout::SettingsPage::Plugins
+            && !self.settings.plugin_query.text().is_empty()
+        {
+            self.settings.plugin_query.set_text("");
+            self.set_focus(Focus::PluginSearch);
+            self.plugin_search_changed();
+            self.reset_blink();
+            return;
+        }
+        if self.settings_nav_back() {
+            return;
         }
         self.close_settings();
     }

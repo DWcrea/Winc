@@ -3,6 +3,7 @@ package com.dwcrea.winc;
 import android.app.Activity;
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Insets;
@@ -21,9 +22,12 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -48,6 +52,8 @@ public class WincActivity extends NativeActivity {
 
     private static final int REQUEST_PICK = 0x5701;
     private static final int REQUEST_STORAGE = 0x5702;
+    /** 持久化记录「本地副本路径 -> SAF content:// URI」映射的偏好表。 */
+    private static final String PREFS_SAF_URIS = "winc_saf_uris";
 
     private WincInputView input;
     /** 正在进行的系统选择；没有时为 -1。 */
@@ -188,6 +194,9 @@ public class WincActivity extends NativeActivity {
         } else if (pendingMode == MODE_SAVE) {
             intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             String mime = firstMime(pendingExtensions);
             intent.setType(mime != null ? mime : "*/*");
             if (pendingName != null && !pendingName.isEmpty()) {
@@ -196,6 +205,9 @@ public class WincActivity extends NativeActivity {
         } else {
             intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             String[] types = allMimes(pendingExtensions);
             if (types.length > 0) {
                 intent.setType("*/*");
@@ -216,12 +228,15 @@ public class WincActivity extends NativeActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQUEST_PICK) {
             int mode = pendingMode;
+            String fallbackName = pendingName;
             pendingMode = -1;
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
                 pickedPath(null);
                 return;
             }
-            String path = uriToPath(data.getData(), mode);
+            Uri uri = data.getData();
+            takePersistablePermission(uri, data.getFlags());
+            String path = uriToPath(uri, mode, fallbackName);
             if (path == null) {
                 failPending(mode == MODE_FOLDER
                         ? "只能选择可直接访问的本地目录"
@@ -276,18 +291,45 @@ public class WincActivity extends NativeActivity {
     }
 
     /**
-     * 把系统选择器返回的 URI 换成本机路径：能映射到本地真实文件时原地打开；来自「下载内容」
-     * 等 Provider 的非路径 URI 复制到应用私有目录后打开（目录选择不做复制）。无法得到路径返回 `null`。
+     * 尽量持久化系统选择器授予的读写 URI 权限，使应用重启后从「最近打开」进入仍能回写原文件。
      */
-    private String uriToPath(Uri uri, int mode) {
+    private void takePersistablePermission(Uri uri, int intentFlags) {
+        if (!"content".equals(uri.getScheme())) {
+            return;
+        }
+        int take = intentFlags & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        if (take == 0) {
+            take = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(uri, take);
+        } catch (SecurityException | UnsupportedOperationException ignored) {
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignoredAgain) {
+            }
+        }
+    }
+
+    /**
+     * 把系统选择器返回的 URI 换成本机路径：能映射到本地真实文件时原地打开/保存；来自「下载内容」
+     * 等 Provider 的非路径 URI 映射到应用私有哈希子目录，并持久化记录本地路径与原 URI 的映射，
+     * 保存时由 {@link #syncSavedFile(String)} 自动回写（目录选择不做复制）。无法得到路径返回 `null`。
+     */
+    private String uriToPath(Uri uri, int mode, String fallbackName) {
         String direct = directPathOf(uri);
-        if (direct != null && new File(direct).exists()) {
-            return direct;
-        }
         if (mode == MODE_FOLDER) {
-            return null;
+            return (direct != null && new File(direct).exists()) ? direct : null;
         }
-        return copyToInternal(uri);
+        if (direct != null) {
+            File file = new File(direct);
+            if (mode == MODE_SAVE ? (file.exists() && file.canWrite()) : file.exists()) {
+                return direct;
+            }
+        }
+        return prepareMappedCopy(uri, fallbackName, mode != MODE_SAVE);
     }
 
     /** 把 `file:` 或外部存储文档 URI 换算为文件系统路径，无法直接换算时返回 `null`。 */
@@ -335,8 +377,13 @@ public class WincActivity extends NativeActivity {
         return relative.isEmpty() ? base : base + "/" + relative;
     }
 
-    /** 通过内容流把选中的文件复制到应用私有 `files/picked/` 目录，返回本地绝对路径。 */
-    private String copyToInternal(Uri uri) {
+    /**
+     * 为非路径 SAF URI 在应用私有 `files/picked/<uri-hash>/<文件名>` 建立隔离副本（避免不同来源
+     * 同名文件互相覆盖），并在 SharedPreferences 中持久化记录 `副本路径 -> 原 URI` 映射。
+     *
+     * @param copyContent 为真时从原 URI 读出内容写入副本（打开文件）；为假时只准备目标路径供 Rust 写出（另存为）
+     */
+    private String prepareMappedCopy(Uri uri, String fallbackName, boolean copyContent) {
         String name = null;
         try (Cursor cursor = getContentResolver().query(
                 uri, new String[] { "_display_name" }, null, null, null)) {
@@ -351,18 +398,98 @@ public class WincActivity extends NativeActivity {
         if (name != null) {
             name = new File(name).getName();
         }
+        if ((name == null || name.trim().isEmpty()) && fallbackName != null && !fallbackName.trim().isEmpty()) {
+            name = new File(fallbackName).getName();
+        }
         if (name == null || name.trim().isEmpty()) {
             name = "opened.txt";
         }
-        File dir = new File(getFilesDir(), "picked");
+        File dir = new File(new File(getFilesDir(), "picked"), uriKey(uri));
         if (!dir.exists() && !dir.mkdirs()) {
             return null;
         }
         File target = new File(dir, name);
-        try (InputStream in = getContentResolver().openInputStream(uri);
-             OutputStream out = new FileOutputStream(target)) {
-            if (in == null) {
+        if (copyContent) {
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 OutputStream out = new FileOutputStream(target)) {
+                if (in == null) {
+                    return null;
+                }
+                byte[] buffer = new byte[16384];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+                out.flush();
+            } catch (Exception e) {
                 return null;
+            }
+        }
+        rememberSafMapping(target, uri);
+        return target.getAbsolutePath();
+    }
+
+    /** 为 URI 生成稳定的 16 位十六进制子目录名，用于隔离同名文件。 */
+    private static String uriKey(Uri uri) {
+        String raw = uri.toString();
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(raw.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(16);
+            for (int i = 0; i < 8; i++) {
+                sb.append(String.format("%02x", digest[i] & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(raw.hashCode());
+        }
+    }
+
+    /** 持久化记录本地副本路径与其对应的 SAF URI（同时登记绝对路径和规范路径以防软链差异）。 */
+    private void rememberSafMapping(File target, Uri uri) {
+        SharedPreferences.Editor editor = getSharedPreferences(PREFS_SAF_URIS, MODE_PRIVATE).edit();
+        String uriString = uri.toString();
+        editor.putString(target.getAbsolutePath(), uriString);
+        try {
+            String canonical = target.getCanonicalPath();
+            if (!canonical.equals(target.getAbsolutePath())) {
+                editor.putString(canonical, uriString);
+            }
+        } catch (Exception ignored) {
+        }
+        editor.apply();
+    }
+
+    /**
+     * 将已保存的本地副本同步回写到其映射的 SAF 原 URI；由原生代码在保存完成后调用。
+     *
+     * @param localPath 本地文件绝对路径
+     * @return 无需回写或回写成功时返回空串；回写失败时返回错误原因说明
+     */
+    public String syncSavedFile(String localPath) {
+        if (localPath == null || localPath.isEmpty()) {
+            return "";
+        }
+        SharedPreferences prefs = getSharedPreferences(PREFS_SAF_URIS, MODE_PRIVATE);
+        String uriString = prefs.getString(localPath, null);
+        if (uriString == null || uriString.isEmpty()) {
+            try {
+                uriString = prefs.getString(new File(localPath).getCanonicalPath(), null);
+            } catch (Exception ignored) {
+            }
+        }
+        if (uriString == null || uriString.isEmpty()) {
+            return "";
+        }
+        File source = new File(localPath);
+        if (!source.exists()) {
+            return "本地副本不存在";
+        }
+        Uri uri = Uri.parse(uriString);
+        try (InputStream in = new FileInputStream(source);
+             OutputStream out = openWriteStream(uri)) {
+            if (out == null) {
+                return "目标提供方不支持写入";
             }
             byte[] buffer = new byte[16384];
             int read;
@@ -370,11 +497,25 @@ public class WincActivity extends NativeActivity {
                 out.write(buffer, 0, read);
             }
             out.flush();
+            return "";
+        } catch (SecurityException e) {
+            return "原文件写入权限已失效或为只读";
         } catch (Exception e) {
-            return null;
+            String msg = e.getMessage();
+            return (msg == null || msg.isEmpty()) ? e.getClass().getSimpleName() : msg;
         }
-        Toast.makeText(this, "所选来源无法直接映射为本地路径，已复制到应用目录打开", Toast.LENGTH_LONG).show();
-        return target.getAbsolutePath();
+    }
+
+    /** 打开 SAF URI 的写入流：优先以截断模式 "wt" 打开，提供方不支持时回退到 "w"。 */
+    private OutputStream openWriteStream(Uri uri) throws Exception {
+        try {
+            OutputStream out = getContentResolver().openOutputStream(uri, "wt");
+            if (out != null) {
+                return out;
+            }
+        } catch (IllegalArgumentException | UnsupportedOperationException ignored) {
+        }
+        return getContentResolver().openOutputStream(uri, "w");
     }
 
     /** 第一个扩展名对应的 MIME 类型；没有时返回 `null`。 */

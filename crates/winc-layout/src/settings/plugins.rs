@@ -731,11 +731,18 @@ pub(super) fn take_heading_action(
 pub(super) fn plugin_tools_row(
     header: Rect,
     right: f32,
+    narrow: bool,
+    back: Option<Rect>,
     measure: &mut dyn FnMut(&str, SettingsText) -> f32,
 ) -> SettingRow {
-    let title = measure(t!("settings-title"), SettingsText::Label)
-        + measure(SettingsPage::Plugins.title(), SettingsText::Label);
-    let left = header.x + SETTINGS_PAD + title + 20.0 + 16.0;
+    let left = if narrow {
+        let after_back = back.map_or(header.x + SETTINGS_NARROW_PAD, |r| r.right() + 8.0);
+        after_back + measure(SettingsPage::Plugins.title(), SettingsText::Label) + 12.0
+    } else {
+        let title = measure(t!("settings-title"), SettingsText::Label)
+            + measure(SettingsPage::Plugins.title(), SettingsText::Label);
+        header.x + SETTINGS_PAD + title + 20.0 + 16.0
+    };
     let y = header.y + (header.h - SETTINGS_CONTROL_H) / 2.0;
     let button_w = SETTINGS_BUTTON_W.min((right - left).max(0.0));
     let control = Rect::new(right - button_w, y, button_w, SETTINGS_CONTROL_H);

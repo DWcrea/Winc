@@ -121,6 +121,8 @@ pub struct Hits {
     pub(crate) diff: Vec<(Rect, DiffTarget)>,
     /// 状态栏右侧各可点击项的区域。
     pub(crate) status: Vec<(Rect, StatusItem)>,
+    /// Android 移动端编辑快捷工具条各按钮的可点击区域。
+    pub(crate) mobile_bar: Vec<(Rect, MobileAction)>,
     /// 状态栏上内置按钮的区域。
     pub(crate) status_buttons: Vec<(Rect, winc_keymap::Action)>,
     pub(crate) plugin_status: Vec<(Rect, usize)>,
@@ -271,6 +273,7 @@ impl Hits {
             project,
             diff,
             status,
+            mobile_bar,
             status_buttons,
             plugin_status,
             plugin_sidebar,
@@ -355,6 +358,7 @@ impl Hits {
         *project = Rect::default();
         diff.clear();
         status.clear();
+        mobile_bar.clear();
         status_buttons.clear();
         plugin_status.clear();
         plugin_sidebar.clear();

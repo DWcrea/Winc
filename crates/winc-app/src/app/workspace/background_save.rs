@@ -125,6 +125,7 @@ impl App {
         let path = doc.path.clone();
         match doc.finish_save(saved) {
             Ok(()) => {
+                self.sync_android_saved_path(path.as_deref());
                 if !quiet {
                     self.flash(winc_i18n::t!("workspace-saved", name = name));
                 }

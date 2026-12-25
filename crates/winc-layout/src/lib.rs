@@ -100,6 +100,8 @@ pub struct Layout {
     pub picker: Rect,
     /// 窗口底部的状态栏。
     pub status: Rect,
+    /// Android 移动端常驻编辑快捷工具条（位于状态栏正上方）；非 Android 或开始页时高度为 0。
+    pub mobile_bar: Rect,
     /// 编辑区旁边的终端面板：位于下方时从编辑区卡片下部划出，位于右侧时从右部划出；
     /// 关闭时尺寸为 0。
     ///
@@ -250,6 +252,7 @@ impl Layout {
             search_find_h: search_rows.0,
             picker: Rect::default(),
             status,
+            mobile_bar: Rect::default(),
             terminal: Rect::default(),
             terminal_divider: Rect::default(),
             other_terminal: Rect::default(),
@@ -295,6 +298,7 @@ impl Layout {
             &mut self.search,
             &mut self.picker,
             &mut self.status,
+            &mut self.mobile_bar,
             &mut self.terminal,
             &mut self.terminal_divider,
             &mut self.other_terminal,

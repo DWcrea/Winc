@@ -120,6 +120,8 @@ pub enum Hover {
     Crumb(usize),
     /// 状态栏右侧可点击的一项（缩进、行尾）。
     Status(StatusItem),
+    /// Android 移动端编辑快捷工具条上的一个按钮。
+    MobileBar(MobileAction),
     /// 状态栏中被截短的消息。
     StatusMessage,
     /// 编辑区顶部钉住的一层，参数是层级。

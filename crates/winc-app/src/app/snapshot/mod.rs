@@ -442,6 +442,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     };
     let rect = match part {
         SettingsPart::Close => layout.close,
+        SettingsPart::NavBack => layout.back.unwrap(),
         SettingsPart::SearchField => layout.search,
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
         // 取最近一次绘制登记的位置：滚动以后，之前登记的位置可能尚未清除。

@@ -78,4 +78,64 @@ impl NavParts {
             pages,
         }
     }
+
+    /// 窄屏单栏模式下的分类列表页布局：搜索框横向铺满至 `search_right`，分类行加高便于触控点按。
+    pub(super) fn compute_narrow(
+        nav: Rect,
+        search_left: f32,
+        search_right: f32,
+        nav_top: f32,
+        scroll: f32,
+        share: impl Fn(SettingsPage) -> f32,
+    ) -> Self {
+        let row_inset = SETTINGS_NARROW_PAD;
+        let search_y = if nav_top > 0.0 {
+            nav.y + nav_top
+        } else {
+            nav.y + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0
+        };
+        let search = Rect::new(
+            search_left,
+            search_y,
+            (search_right - search_left).max(0.0),
+            SETTINGS_CONTROL_H,
+        );
+        let top = (nav.y + SETTINGS_HEADER).min(nav.bottom());
+        let list = Rect::new(nav.x, top, nav.w, (nav.bottom() - top - 6.0).max(0.0));
+        let mut y = top + 4.0;
+        let mut pages: Vec<_> = SettingsPage::ALL
+            .into_iter()
+            .filter_map(|page| {
+                let share = share(page);
+                let row = Rect::new(
+                    nav.x + row_inset,
+                    y,
+                    (nav.w - 2.0 * row_inset).max(0.0),
+                    SETTINGS_NAV_ROW_NARROW * share,
+                );
+                y += (SETTINGS_NAV_ROW_NARROW + SETTINGS_NAV_GAP) * share;
+                (share > 0.0).then_some((page, row))
+            })
+            .collect();
+        let max_scroll = (pages.last()).map_or(0.0, |(_, row)| {
+            (row.bottom() + 6.0 - list.bottom()).max(0.0)
+        });
+        let scroll = scroll.clamp(0.0, max_scroll);
+        let inset = if max_scroll > 0.0 {
+            SCROLLBAR_HIT - 8.0
+        } else {
+            0.0
+        };
+        for (_, row) in &mut pages {
+            row.y -= crate::drawn_scroll(scroll);
+            row.w = (row.w - inset).max(0.0);
+        }
+        NavParts {
+            search,
+            list,
+            scroll,
+            max_scroll,
+            pages,
+        }
+    }
 }

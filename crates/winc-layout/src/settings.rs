@@ -618,6 +618,13 @@ impl Setting {
     }
 }
 
+/// 设置卡片切换为窄屏单栏模式的宽度阈值（逻辑像素）。
+pub const SETTINGS_NARROW_W: f32 = 560.0;
+/// 窄屏单栏模式下正文左右内边距（逻辑像素）。
+pub const SETTINGS_NARROW_PAD: f32 = 12.0;
+/// 窄屏单栏模式下分类列表每行高度（逻辑像素），便于触控点按。
+pub const SETTINGS_NAV_ROW_NARROW: f32 = 38.0;
+
 /// 计算设置浮层布局所需的界面状态。
 #[derive(Debug, Clone, Copy)]
 pub struct SettingsView<'a> {
@@ -656,6 +663,8 @@ pub struct SettingsView<'a> {
     pub controls: Rect,
     /// 独立窗口左侧分类栏顶部为系统交通灯或左端窗口按钮留出的高度（逻辑像素）。
     pub nav_top: f32,
+    /// 窄屏单栏模式下是否已进入详情页（为假时显示分类列表）。
+    pub narrow_detail: bool,
 }
 
 /// 返回设置卡片在窗口 `window` 中的位置：从中央移动 `offset`，四周至少留出 `SETTINGS_MARGIN`。
@@ -690,6 +699,12 @@ pub fn settings_card(window: Rect, (dx, dy): (f32, f32)) -> Rect {
 pub struct SettingsLayout {
     /// 设置卡片。
     pub card: Rect,
+    /// 是否处于窄屏单栏模式（卡片宽度小于 [`SETTINGS_NARROW_W`]）。
+    pub narrow: bool,
+    /// 当前是否展示详情/搜索正文（宽屏恒为 `true`；窄屏为 `false` 时展示分类列表）。
+    pub show_detail: bool,
+    /// 窄屏详情页标题行左侧返回分类列表的按钮区域；宽屏或列表页为 `None`。
+    pub back: Option<Rect>,
     /// 左侧的分类栏。
     pub nav: Rect,
     /// 分类栏顶部的搜索框。
@@ -774,6 +789,7 @@ impl SettingsLayout {
             offset,
             standalone,
             nav_top,
+            narrow_detail,
             ..
         } = view;
         let searching = !query.trim().is_empty();
@@ -782,24 +798,15 @@ impl SettingsLayout {
         } else {
             settings_card(window, offset)
         };
-
-        // 卡片较窄（手机竖屏）时按比例收窄分类栏，把空间留给正文。
-        let nav_w = if card.w < SETTINGS_W {
-            (card.w * 0.38).clamp(108.0, SETTINGS_NAV_W)
+        let narrow = card.w < SETTINGS_NARROW_W;
+        let show_detail = !narrow || narrow_detail || searching;
+        let pad = if narrow {
+            SETTINGS_NARROW_PAD
         } else {
-            SETTINGS_NAV_W
+            SETTINGS_PAD
         };
-        let nav = Rect::new(card.x, card.y, nav_w.min(card.w), card.h);
-        let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
-        let (header, close, search_x) = header::parts(card, right, close_on_left, view);
-        // 「语言服务器」「Git」「终端」「调试」「远程」五项的高度按显示比例收放，下方各项随之滑动。
-        let nav::NavParts {
-            search,
-            list: nav_body,
-            scroll: nav_scroll,
-            max_scroll: nav_max_scroll,
-            pages,
-        } = nav::NavParts::compute(nav, search_x, nav_top, nav_scroll, |page| match page {
+
+        let share = |page: SettingsPage| match page {
             SettingsPage::Terminal => terminal,
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
@@ -807,11 +814,165 @@ impl SettingsLayout {
             SettingsPage::Debug => debug,
             SettingsPage::Plugins => f32::from(u8::from(plugins)),
             _ => 1.0,
-        });
-        let plugin_back = listed
-            .plugin_page
-            .filter(|_| page == SettingsPage::Plugins && !searching)
-            .map(|_| plugins::plugin_back_rect(header, close, measure));
+        };
+
+        let (
+            nav,
+            right,
+            header,
+            close,
+            search,
+            nav_body,
+            nav_scroll,
+            nav_max_scroll,
+            pages,
+            back,
+            plugin_back,
+        ) = if narrow {
+            let (header, close, _) = header::parts(card, card, close_on_left, view);
+            if !show_detail {
+                // 窄屏分类列表页：顶栏放置搜索框与关闭按钮，下方全宽显示分类列表。
+                let search_left = if close.w > 0.0 && close.x < card.x + card.w / 2.0 {
+                    close.right() + 8.0
+                } else {
+                    card.x + pad
+                };
+                let search_right = if close.w > 0.0 && close.x >= card.x + card.w / 2.0 {
+                    close.x - 8.0
+                } else {
+                    card.right() - pad
+                };
+                let nav_parts = nav::NavParts::compute_narrow(
+                    card,
+                    search_left,
+                    search_right,
+                    nav_top,
+                    nav_scroll,
+                    share,
+                );
+                return SettingsLayout {
+                    card,
+                    narrow: true,
+                    show_detail: false,
+                    back: None,
+                    nav: card,
+                    search: nav_parts.search,
+                    nav_body: nav_parts.list,
+                    nav_scroll: nav_parts.scroll,
+                    nav_max_scroll: nav_parts.max_scroll,
+                    pages: nav_parts.pages,
+                    page,
+                    searching: false,
+                    header,
+                    plugin_back: None,
+                    close,
+                    body: Rect::default(),
+                    groups: Vec::new(),
+                    headings: Vec::new(),
+                    separators: Vec::new(),
+                    rows: Vec::new(),
+                    plugin_split: None,
+                    footer: None,
+                    content_h: 0.0,
+                };
+            } else if searching {
+                // 窄屏搜索结果页：顶部保持搜索框与关闭按钮，下方全宽显示搜索结果。
+                let search_left = if close.w > 0.0 && close.x < card.x + card.w / 2.0 {
+                    close.right() + 8.0
+                } else {
+                    card.x + pad
+                };
+                let search_right = if close.w > 0.0 && close.x >= card.x + card.w / 2.0 {
+                    close.x - 8.0
+                } else {
+                    card.right() - pad
+                };
+                let search_y = header.y + (header.h - SETTINGS_CONTROL_H) / 2.0;
+                let search = Rect::new(
+                    search_left,
+                    search_y,
+                    (search_right - search_left).max(0.0),
+                    SETTINGS_CONTROL_H,
+                );
+                (
+                    Rect::default(),
+                    card,
+                    header,
+                    close,
+                    search,
+                    Rect::default(),
+                    nav_scroll,
+                    0.0,
+                    Vec::new(),
+                    None,
+                    None,
+                )
+            } else {
+                // 窄屏详情页：顶栏左侧放返回按钮（插件子页回插件列表，其余页回分类列表），下方全宽显示正文。
+                let back_left = if close.w > 0.0 && close.x < card.x + card.w / 2.0 {
+                    close.right() + 6.0
+                } else {
+                    header.x + pad - 4.0
+                };
+                let h = SETTINGS_CONTROL_H.min(header.h);
+                let y = header.y + (header.h - h) / 2.0;
+                let clip = SettingsLayout::breadcrumb_clip(header, close);
+                let (back, plugin_back) = if listed.plugin_page.is_some()
+                    && page == SettingsPage::Plugins
+                {
+                    let w = 18.0 + measure(SettingsPage::Plugins.title(), SettingsText::Label) + 6.0;
+                    let rect = Rect::new(back_left, y, w, h).intersect(clip);
+                    (None, Some(rect))
+                } else {
+                    let w = 18.0 + measure(t!("settings-title"), SettingsText::Label) + 6.0;
+                    let rect = Rect::new(back_left, y, w, h).intersect(clip);
+                    (Some(rect), None)
+                };
+                (
+                    Rect::default(),
+                    card,
+                    header,
+                    close,
+                    Rect::default(),
+                    Rect::default(),
+                    nav_scroll,
+                    0.0,
+                    Vec::new(),
+                    back,
+                    plugin_back,
+                )
+            }
+        } else {
+            let nav_w = SETTINGS_NAV_W.min(card.w);
+            let nav = Rect::new(card.x, card.y, nav_w, card.h);
+            let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
+            let (header, close, search_x) = header::parts(card, right, close_on_left, view);
+            // 「语言服务器」「Git」「终端」「调试」「远程」五项的高度按显示比例收放，下方各项随之滑动。
+            let nav::NavParts {
+                search,
+                list: nav_body,
+                scroll: nav_scroll,
+                max_scroll: nav_max_scroll,
+                pages,
+            } = nav::NavParts::compute(nav, search_x, nav_top, nav_scroll, share);
+            let plugin_back = listed
+                .plugin_page
+                .filter(|_| page == SettingsPage::Plugins && !searching)
+                .map(|_| plugins::plugin_back_rect(header, close, measure));
+            (
+                nav,
+                right,
+                header,
+                close,
+                search,
+                nav_body,
+                nav_scroll,
+                nav_max_scroll,
+                pages,
+                None,
+                plugin_back,
+            )
+        };
         let body = Rect::new(
             right.x,
             header.bottom(),
@@ -819,7 +980,7 @@ impl SettingsLayout {
             (right.bottom() - header.bottom()).max(0.0),
         );
 
-        let avail_w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
+        let avail_w = (body.w - pad * 2.0).max(0.0);
         let group_w = if standalone {
             avail_w.min(680.0)
         } else {
@@ -837,6 +998,8 @@ impl SettingsLayout {
             rows.push(plugins::plugin_tools_row(
                 header,
                 header::controls_right(header, close, right.right()),
+                narrow,
+                back,
                 measure,
             ));
             let res = plugins::compute_plugin_split(
@@ -853,6 +1016,9 @@ impl SettingsLayout {
                 let content_h = res.content_h;
                 return SettingsLayout {
                     card,
+                    narrow,
+                    show_detail,
+                    back,
                     nav,
                     search,
                     nav_body,
@@ -899,6 +1065,8 @@ impl SettingsLayout {
                     rows.push(plugins::plugin_tools_row(
                         header,
                         header::controls_right(header, close, right.right()),
+                        narrow,
+                        back,
                         measure,
                     ));
                 }
@@ -976,6 +1144,9 @@ impl SettingsLayout {
 
         SettingsLayout {
             card,
+            narrow,
+            show_detail,
+            back,
             nav,
             search,
             nav_body,

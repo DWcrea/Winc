@@ -16,6 +16,7 @@ mod hover;
 mod input;
 mod lifecycle;
 pub(crate) mod lsp;
+pub(crate) mod mobile_bar;
 pub(crate) mod plugins;
 pub(crate) mod preview;
 mod release_notes;
@@ -85,6 +86,7 @@ pub(crate) use lifecycle::title_bar::resize_cursor;
 pub use lifecycle::title_bar::{WindowControl, WindowControls};
 pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
 use lifecycle::window::frame_interval;
+pub use mobile_bar::{MOBILE_ACTIONS, MOBILE_BAR_HEIGHT, MobileAction, MobileBarState};
 pub(crate) use plugins::rulers;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::about::UpdateAction;
@@ -1021,6 +1023,8 @@ pub struct App {
     pub diff: diff::DiffState,
     /// 状态栏的界面状态。
     pub status: status::StatusState,
+    /// Android 移动端编辑快捷工具条的滚动状态。
+    pub(crate) mobile_bar: MobileBarState,
     /// 编辑区跨帧复用的缓存和待采用的计算结果。
     pub(crate) caches: editor::EditorCaches,
     /// 各类预览的状态：图片、表格、分栏、Markdown 与 PDF。

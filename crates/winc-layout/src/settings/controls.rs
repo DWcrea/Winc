@@ -596,16 +596,28 @@ pub(super) const THEME_GRID_PAD: f32 = 14.0;
 /// 缩略图下面一行名称的高度（逻辑像素，含与缩略图之间的空）：够放下一行说明文字。
 const THEME_NAME_H: f32 = 24.0;
 
+/// 按可用宽度决定主题缩略图每排显示几张：手机竖屏排 2 张，中等宽度排 3 张，宽窗口保持 4 张。
+pub fn theme_columns(width: f32) -> usize {
+    if width < 320.0 {
+        2
+    } else if width < 420.0 {
+        3
+    } else {
+        THEME_COLUMNS
+    }
+}
+
 /// 宽 `width` 的格子里一张主题缩略图（连同下方的名称）的宽和高；缩略图是 16∶10。
 pub(super) fn theme_tile_size(width: f32) -> (f32, f32) {
-    let columns = THEME_COLUMNS as f32;
+    let columns = theme_columns(width) as f32;
     let w = ((width - (columns - 1.0) * THEME_GRID_GAP) / columns).floor();
     (w, (w * 0.625).round() + THEME_NAME_H)
 }
 
 /// 宽 `width` 的格子排下 `count` 张主题缩略图时整组的高度（逻辑像素），含上下的留白。
 pub(super) fn theme_grid_height(count: usize, width: f32) -> f32 {
-    let rows = count.div_ceil(THEME_COLUMNS) as f32;
+    let columns = theme_columns(width);
+    let rows = count.div_ceil(columns) as f32;
     let tile = theme_tile_size(width);
     rows * tile.1 + (rows - 1.0) * THEME_GRID_GAP + THEME_GRID_PAD * 2.0
 }
@@ -625,9 +637,10 @@ pub(super) fn theme_part(
 
 /// 返回主题格子 `control` 里第 `index` 张缩略图（从 0 起，连同下方一行名称）占的区域。
 pub fn theme_tile(control: Rect, index: usize) -> Rect {
+    let columns = theme_columns(control.w);
     let (w, h) = theme_tile_size(control.w);
-    let col = (index % THEME_COLUMNS) as f32;
-    let row = (index / THEME_COLUMNS) as f32;
+    let col = (index % columns) as f32;
+    let row = (index / columns) as f32;
     Rect::new(
         control.x + col * (w + THEME_GRID_GAP),
         control.y + row * (h + THEME_GRID_GAP),
@@ -642,17 +655,25 @@ pub fn theme_thumb(tile: Rect) -> Rect {
 }
 
 /// 返回「模式」分段控件 `control` 里第 `index` 段的区域；底槽四周留 2 像素，相邻两段隔
-/// `SEGMENT_SPACING`。
+/// `SEGMENT_SPACING`。底槽窄于自然宽度时各段按比例收缩，避免右端裁切。
 ///
 /// # Panics
 ///
 /// `index` 不小于 3（即超出 `SETTINGS_SEGMENT_W` 的长度）时 panic。
 pub fn theme_segment(control: Rect, index: usize) -> Rect {
-    let before: f32 = SETTINGS_SEGMENT_W[..index].iter().sum();
+    let natural = segmented_width();
+    let base_sum: f32 = SETTINGS_SEGMENT_W.iter().sum();
+    let gaps = (SETTINGS_SEGMENT_W.len() - 1) as f32 * SEGMENT_SPACING;
+    let scale = if control.w < natural && base_sum > 0.0 {
+        (control.w - 4.0 - gaps).max(0.0) / base_sum
+    } else {
+        1.0
+    };
+    let before: f32 = SETTINGS_SEGMENT_W[..index].iter().map(|&w| w * scale).sum();
     Rect::new(
         control.x + 2.0 + before + index as f32 * SEGMENT_SPACING,
         control.y + 2.0,
-        SETTINGS_SEGMENT_W[index],
+        SETTINGS_SEGMENT_W[index] * scale,
         control.h - 4.0,
     )
 }

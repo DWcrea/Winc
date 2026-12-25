@@ -215,7 +215,7 @@ impl App {
             let layout = self.settings_layout();
             return self.settings_part_at(x, y).is_none()
                 && (self.settings_scrollbar_at(x, y).is_some()
-                    || layout.title_strip().contains(x, y));
+                    || (!layout.narrow && layout.title_strip().contains(x, y)));
         }
         if self
             .preview
@@ -350,6 +350,7 @@ impl App {
             },
             Target::Crumb(index) => Hover::Crumb(index),
             Target::Status(item) => Hover::Status(item),
+            Target::MobileBar(action) => Hover::MobileBar(action),
             Target::StatusMessage => Hover::StatusMessage,
             Target::Tree(row) => row.map_or(Hover::None, Hover::TreeRow),
             Target::Placeholder(action) => Hover::Placeholder(action),
@@ -692,6 +693,12 @@ impl App {
         }
         if let Some(index) = hit(&self.hits.crumbs, x, y) {
             return Target::Crumb(index);
+        }
+        if let Some(action) = hit(&self.hits.mobile_bar, x, y) {
+            return Target::MobileBar(action);
+        }
+        if l.mobile_bar.h > 0.0 && l.mobile_bar.contains(x, y) {
+            return Target::Blocked;
         }
         if let Some(item) = hit(&self.hits.status, x, y) {
             return Target::Status(item);
@@ -1195,6 +1202,7 @@ impl App {
                 | Target::Prompt
                 | Target::TreeFilter
                 | Target::Search
+                | Target::MobileBar(_)
         )
     }
 }
@@ -1286,6 +1294,8 @@ pub(super) enum Target {
     Crumb(usize),
     /// 状态栏右侧的一项。
     Status(crate::app::StatusItem),
+    /// Android 移动端编辑快捷工具条上的按钮。
+    MobileBar(crate::app::MobileAction),
     /// 状态栏中被截短的消息：悬停时提示全文，点击时不做任何操作。
     StatusMessage,
     /// 顶栏空白处，按下后拖动窗口。

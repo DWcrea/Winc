@@ -10,9 +10,12 @@ impl App {
     ///
     /// 左键按在按钮上时先不执行，留到松开（见 [`App::release_button`]）。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
-        // Android：点击（含触摸点按合成的鼠标按下）时解除返回键收起软键盘的抑制。
+        // Android：点击（含触摸点按合成的鼠标按下）时解除返回键收起软键盘的抑制；
+        // 点在移动端快捷工具条上时不主动弹起已收起的软键盘（若动作本身切到查找/命令框，焦点切换会自然弹起）。
         #[cfg(target_os = "android")]
-        crate::android::clear_ime_hidden();
+        if !self.on_mobile_bar_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+            crate::android::clear_ime_hidden();
+        }
         // 上一次按下没有收到松开：不再等它。
         self.pointer.deferred_press = None;
         if button == MouseButton::Left && self.defers_press() {
@@ -53,6 +56,7 @@ impl App {
                 | Target::Placeholder(_)
                 | Target::Start(_)
                 | Target::HttpRun(_)
+                | Target::MobileBar(_)
         )
     }
 
@@ -87,6 +91,7 @@ impl App {
                 | Target::Change(_)
                 | Target::Merge(_)
                 | Target::Conflict(_)
+                | Target::MobileBar(_)
                 | Target::None
         );
         let picker = matches!(
@@ -642,6 +647,7 @@ impl App {
             Target::Crumb(index) => self.open_crumb_menu(index),
             Target::StatusMessage => {}
             Target::Status(item) => self.open_status_menu(item),
+            Target::MobileBar(action) => self.run_mobile_action(action),
             Target::TitleBar => self.click_title_bar(x, y),
             Target::WindowControl(control) => self.pointer.control_pressed = Some(control),
             Target::ResizeEdge(direction) => self.start_resize(direction),

@@ -21,9 +21,9 @@ use crate::icons::Direction;
 use winc_config::ThemeChoice;
 use winc_i18n::t;
 use winc_layout::{
-    ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
-    SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
-    theme_segment,
+    ActionButton, PLUGIN_SETTING_INDENT, ProductParts, SETTINGS_NARROW_PAD,
+    SETTINGS_NAV_ROW_NARROW, Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage,
+    SettingsPart, StepperParts, THEME_CHOICES, settings_thumb, theme_segment,
 };
 
 /// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
@@ -117,44 +117,68 @@ pub(super) fn draw_standalone(app: &mut App, frame: &mut Frame<'_>) {
     let layout = layout(app, frame);
     let p = &*app.palette;
     frame.rect(layout.card, p.editor_bg);
-    frame.rect(layout.nav, p.group_bg);
-    frame.rect(
-        Rect::new(layout.nav.right() - 1.0, layout.card.y, 1.0, layout.card.h),
-        p.separator,
-    );
+    if layout.nav.w > 0.0 {
+        frame.rect(layout.nav, p.group_bg);
+        if !layout.narrow {
+            frame.rect(
+                Rect::new(layout.nav.right() - 1.0, layout.card.y, 1.0, layout.card.h),
+                p.separator,
+            );
+        }
+    }
     draw_dialog_contents(app, frame, &layout);
 }
 
-/// 绘制设置卡片：两栏、标题和当前页的内容。
+/// 绘制设置卡片：宽屏两栏、窄屏单栏（列表页铺分组底色，详情页铺编辑区底色）。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &*app.palette;
 
-    // 分为两栏：左侧用分组的底色，右侧用编辑区底色，中间不绘制分隔线。阴影和细边另行绘制。
     frame.rounded(layout.card, RADIUS_CARD, p.editor_bg);
-    let r = RADIUS_CARD;
-    frame.rect_clipped(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
+    if layout.nav.w > 0.0 {
+        let r = RADIUS_CARD;
+        let corners = if layout.narrow {
+            [r, r, r, r]
+        } else {
+            [r, 0.0, 0.0, r]
+        };
+        frame.rect_clipped(layout.nav, corners, p.group_bg, layout.card);
+    }
     draw_dialog_contents(app, frame, layout);
 }
 
-/// 绘制设置两栏内的搜索框、分类导航、标题栏与正文内容（卡片模式与独立窗口共用）。
+/// 绘制设置卡片内的搜索框、分类导航、标题栏与正文内容（卡片模式与独立窗口共用）。
 fn draw_dialog_contents(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    let search_caret = draw_search(app, frame, layout);
-    frame.within(layout.nav_body, |frame| draw_nav(app, frame, layout));
-    // 分类放不下时，列表右侧的滚动条与正文的相同：滚动时或鼠标移到右边缘时显示。
-    let thumb = settings_thumb(layout.nav_body, layout.nav_scroll, layout.nav_max_scroll);
-    let area = thumb.map(|_| layout.nav_body);
-    let look = app.scrollbar_look(ScrollArea::SettingsNav, 0, layout.nav_scroll, area);
-    if let Some(thumb) = thumb {
-        let color = look.color(app.palette.scrollbar, app.palette.scrollbar_active);
-        frame.rounded(thumb, 2.0, color);
+    let search_caret = (layout.search.w > 0.0)
+        .then(|| draw_search(app, frame, layout))
+        .flatten();
+    if layout.nav_body.w > 0.0 && layout.nav_body.h > 0.0 {
+        frame.within(layout.nav_body, |frame| draw_nav(app, frame, layout));
+        // 分类放不下时，列表右侧的滚动条与正文的相同：滚动时或鼠标移到右边缘时显示。
+        let thumb = settings_thumb(layout.nav_body, layout.nav_scroll, layout.nav_max_scroll);
+        let area = thumb.map(|_| layout.nav_body);
+        let look = app.scrollbar_look(ScrollArea::SettingsNav, 0, layout.nav_scroll, area);
+        if let Some(thumb) = thumb {
+            let color = look.color(app.palette.scrollbar, app.palette.scrollbar_active);
+            frame.rounded(thumb, 2.0, color);
+        }
     }
-    draw_header(app, frame, layout);
-    let tools_caret = (layout.row(Setting::InstallPlugin).copied())
-        .and_then(|row| plugins::draw_toolbar(app, frame, &row, layout.header));
+    if layout.narrow && (!layout.show_detail || layout.searching) {
+        draw_close_button(app, frame, layout);
+    } else {
+        draw_header(app, frame, layout);
+    }
+    let tools_caret = if layout.show_detail {
+        (layout.row(Setting::InstallPlugin).copied())
+            .and_then(|row| plugins::draw_toolbar(app, frame, &row, layout.header))
+    } else {
+        None
+    };
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
-    let caret = if layout.page == SettingsPage::Keys && !layout.searching {
+    let caret = if !layout.show_detail {
+        None
+    } else if layout.page == SettingsPage::Keys && !layout.searching {
         keys::draw(app, frame, layout.body)
     } else if let Some(split) = &layout.plugin_split {
         if split.list.w > 0.0 || split.detail.w > 0.0 {
@@ -174,7 +198,12 @@ fn draw_dialog_contents(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsL
 
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
     let focused = app.focus == Focus::SettingsSearch;
-    let area = draw_search_box(app, frame, layout.search, app.palette.group_bg, focused);
+    let base = if layout.nav.w > 0.0 {
+        app.palette.group_bg
+    } else {
+        app.palette.editor_bg
+    };
+    let area = draw_search_box(app, frame, layout.search, base, focused);
     let mut field = std::mem::take(&mut app.settings.search);
     let placeholder = t!("settings-search-placeholder");
     let caret = crate::view::draw_bar_field(app, frame, area, &mut field, placeholder, focused);
@@ -215,7 +244,12 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             SettingsPage::Debug => app.motion.module_fx.debug.opacity(app.debug_enabled()),
             _ => 1.0,
         };
-        let full = Rect::new(row.x, row.y, row.w, SETTINGS_NAV_ROW);
+        let row_h = if layout.narrow {
+            SETTINGS_NAV_ROW_NARROW
+        } else {
+            SETTINGS_NAV_ROW
+        };
+        let full = Rect::new(row.x, row.y, row.w, row_h);
         frame.with_opacity(opacity, |frame| {
             draw_nav_row(app, frame, layout, page, row, full);
         });
@@ -232,8 +266,8 @@ fn draw_nav_row(
     full: Rect,
 ) {
     let p = &*app.palette;
-    // 搜索时正文是各页的结果，不标出当前页。
-    let current = page == layout.page && !layout.searching;
+    // 搜索时正文是各页的结果，不标出当前页；窄屏列表页尚未进入详情，也不标出当前页。
+    let current = !layout.narrow && page == layout.page && !layout.searching;
     let hovered = app.settings.hover == Some(SettingsPart::Page(page));
     // 当前页铺一层不带色相的底色，悬停的项铺淡底色。
     if current {
@@ -271,42 +305,77 @@ fn draw_nav_row(
         color,
         layout.nav,
     );
+    if layout.narrow {
+        let chevron = (full.right() - 12.0, full.y + full.h / 2.0);
+        icons::chevron(frame, chevron, 6.5, Direction::Right, p.text_dim, layout.nav);
+    }
 }
 
-/// 绘制标题「设置 › 外观」和右上角的关闭按钮；标题各段之间用箭头隔开，与状态栏中的路径样式相同。
-///
-/// 标题下方不画分隔线：内容滚到标题下面时直接被裁去。
-fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+/// 绘制右上角（或左上角）的关闭按钮。
+fn draw_close_button(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &*app.palette;
-    let header = layout.header;
-    let x = ui_text(
-        frame,
-        app,
-        header.x + SETTINGS_PAD,
-        header,
-        t!("settings-title"),
-        p.text_muted,
-        header,
-    );
-    let arrow = (x + 10.0, header.y + header.h / 2.0);
-    icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
-    let page = if layout.searching {
-        t!("settings-search-results")
-    } else {
-        layout.page.title()
-    };
-    if let Some(back) = layout.plugin_back {
-        plugins::draw_breadcrumb(app, frame, layout, back);
-    } else {
-        ui_text(frame, app, x + 20.0, header, page, p.text, header);
-    }
-
     let close = layout.close;
     if close.w > 0.0 {
         let hovered = app.settings.hover == Some(SettingsPart::Close);
         draw_button(frame, p, close, layout.card, hovered, false);
         icons::close(frame, center(close), 7.0, p.text_muted, close);
     }
+}
+
+/// 绘制标题「设置 › 外观」（窄屏为「‹ 设置  外观」）和关闭按钮。
+///
+/// 标题下方不画分隔线：内容滚到标题下面时直接被裁去。
+fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+    let p = &*app.palette;
+    let header = layout.header;
+    if let Some(back) = layout.back {
+        let clip = SettingsLayout::breadcrumb_clip(header, layout.close);
+        let hovered = app.settings.hover == Some(SettingsPart::NavBack);
+        draw_button(frame, p, back, clip, hovered, false);
+        let arrow = (back.x + 9.0, back.y + back.h / 2.0);
+        icons::chevron(frame, arrow, 6.5, Direction::Left, p.accent, back);
+        ui_text(
+            frame,
+            app,
+            back.x + 17.0,
+            header,
+            t!("settings-title"),
+            p.accent,
+            back,
+        );
+        let title_x = back.right() + 8.0;
+        let room = (clip.right() - title_x - 4.0).max(0.0);
+        let title = ellipsize(frame, layout.page.title(), app.fonts.ui, room);
+        ui_text(frame, app, title_x, header, &title, p.text, clip);
+    } else if layout.narrow
+        && let Some(back) = layout.plugin_back
+    {
+        plugins::draw_breadcrumb(app, frame, layout, back);
+    } else {
+        let x = ui_text(
+            frame,
+            app,
+            header.x + SETTINGS_PAD,
+            header,
+            t!("settings-title"),
+            p.text_muted,
+            header,
+        );
+        let arrow = (x + 10.0, header.y + header.h / 2.0);
+        icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
+        let page = if layout.searching {
+            t!("settings-search-results")
+        } else {
+            layout.page.title()
+        };
+        if let Some(back) = layout.plugin_back {
+            plugins::draw_breadcrumb(app, frame, layout, back);
+        } else {
+            ui_text(frame, app, x + 20.0, header, page, p.text, header);
+        }
+    }
+
+    draw_close_button(app, frame, layout);
     if app.is_settings_window() && app.settings.scroll > 0.5 {
         let (x, y) = (header.x, header.bottom() - 1.0);
         frame.rect(Rect::new(x, y, layout.card.right() - x, 1.0), p.separator);
@@ -323,8 +392,13 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
 
     // 没有匹配的设置项：在正文顶部说明，与组内名称左对齐。
     if layout.searching && layout.rows.is_empty() {
-        let x = body.x + SETTINGS_PAD + SETTINGS_INSET;
-        let line = Rect::new(x, body.y, body.w, SETTINGS_ROW);
+        let pad = if layout.narrow {
+            SETTINGS_NARROW_PAD
+        } else {
+            SETTINGS_PAD
+        };
+        let x = body.x + pad + SETTINGS_INSET;
+        let line = Rect::new(x, body.y, (body.w - pad * 2.0).max(0.0), SETTINGS_ROW);
         let text = t!("settings-search-empty");
         ui_text(frame, app, x, line, text, p.text_muted, body);
         return None;
@@ -1298,9 +1372,18 @@ fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
         } else {
             p.text_muted
         };
-        let w = frame.measure(Font::ui(app.fonts.ui_small), label);
+        let shown = truncate_end(frame, label, app.fonts.ui_small, (segment.w - 4.0).max(0.0));
+        let w = frame.measure(Font::ui(app.fonts.ui_small), &shown);
         let x = (segment.x + (segment.w - w) / 2.0).round();
-        ui_text_small(frame, app, x, segment, label, color, clip);
+        ui_text_small(
+            frame,
+            app,
+            x,
+            segment,
+            &shown,
+            color,
+            segment.intersect(clip),
+        );
     }
 }
 

@@ -35,6 +35,7 @@ mod editor;
 mod fields;
 mod find_bar;
 mod git;
+mod mobile_bar;
 mod overlays;
 mod plugin_input;
 mod popover;
@@ -298,6 +299,9 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     if !partial || frame.damaged(layout.top_bar) || frame.damaged(layout.sidebar) {
         draw_sidebar_button(app, frame);
         draw_window_controls(app, frame);
+    }
+    if layout.mobile_bar.h > 0.0 && (!partial || frame.damaged(layout.mobile_bar)) {
+        mobile_bar::draw_mobile_bar(app, frame);
     }
     if !partial || frame.damaged(layout.status) {
         draw_status(app, frame);

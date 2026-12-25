@@ -76,6 +76,10 @@ impl App {
         let insets = [0.0f32; 4];
         let safe_w = (w - insets[0] - insets[2]).max(0.0);
         let safe_h = (h - insets[1] - insets[3]).max(0.0);
+        #[cfg(target_os = "android")]
+        let mobile_bar_h = self.mobile_bar_height(safe_h, status_height);
+        #[cfg(not(target_os = "android"))]
+        let mobile_bar_h = 0.0f32;
         self.layout = Layout::compute(
             safe_w,
             safe_h,
@@ -83,9 +87,19 @@ impl App {
             shown,
             rows,
             self.gutter_width(),
-            status_height,
+            status_height + mobile_bar_h,
             self.left_end(),
         );
+        if mobile_bar_h > 0.0 {
+            let full = self.layout.status;
+            self.layout.mobile_bar = Rect::new(full.x, full.y, full.w, mobile_bar_h);
+            self.layout.status = Rect::new(
+                full.x,
+                full.y + mobile_bar_h,
+                full.w,
+                (full.h - mobile_bar_h).max(0.0),
+            );
+        }
         self.layout.offset(insets[0], insets[1]);
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
@@ -120,7 +134,7 @@ impl App {
         {
             self.layout.reserve_plugin_toolbar();
         }
-        // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
+        // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏或移动端工具条。
         if self.overlays.picker.open {
             let bar = self.layout.plugin_toolbar;
             let top = if bar.h > 0.0 {
@@ -128,7 +142,12 @@ impl App {
             } else {
                 self.layout.top_bar.bottom()
             };
-            let room = (self.layout.status.y - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
+            let bottom = if self.layout.mobile_bar.h > 0.0 {
+                self.layout.mobile_bar.y
+            } else {
+                self.layout.status.y
+            };
+            let room = (bottom - top - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
             let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
             self.layout
                 .place_picker(self.overlays.picker.hits.len().clamp(1, most), top);

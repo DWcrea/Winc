@@ -330,6 +330,38 @@ pub(crate) fn pick(kind: Pick, mode: i32, file_name: &str, extensions: &[&str]) 
     }
 }
 
+/// 若 `path` 是由 Android SAF 复制导入或另存为映射的本地副本，则将其最新内容回写到原 SAF URI。
+///
+/// 无需回写或回写成功时返回 `Ok(())`；回写失败时返回失败原因说明（本地副本仍保留）。
+pub(crate) fn sync_saved_file(path: &std::path::Path) -> Result<(), String> {
+    if !ACTIVITY_OK.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let Some(path_str) = path.to_str() else {
+        return Ok(());
+    };
+    let result = with_activity(|env, activity| {
+        let arg = JObject::from(env.new_string(path_str)?);
+        let ret = env
+            .call_method(
+                activity,
+                jni_str!("syncSavedFile"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(&arg)],
+            )?
+            .l()?;
+        if ret.is_null() {
+            return Ok(String::new());
+        }
+        let text = env.cast_local::<JString>(ret)?;
+        text.try_to_string(env)
+    });
+    match result {
+        Some(err) if !err.is_empty() => Err(err),
+        _ => Ok(()),
+    }
+}
+
 /// 让软键盘的显示状态与输入焦点一致。
 ///
 /// `focused` 为焦点是否在可以输入文字的位置；`switched` 为焦点是否刚从另一个位置移来，

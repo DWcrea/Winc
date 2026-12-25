@@ -156,7 +156,12 @@ impl SettingsPage {
                         t!("settings-group-launch"),
                         vec![S::RestoreFolder, S::StartupView],
                     ),
-                    group(t!("settings-group-window"), window),
+                ];
+                // Android 只有一个全屏窗口，不列出多窗口相关的「窗口」分组。
+                if !cfg!(target_os = "android") {
+                    sections.push(group(t!("settings-group-window"), window));
+                }
+                sections.extend([
                     group(
                         t!("settings-group-saving"),
                         vec![S::AutoSave, S::HotExit, S::CloseWithoutSaving],
@@ -169,7 +174,7 @@ impl SettingsPage {
                         t!("settings-group-network"),
                         vec![S::Proxy, S::ProxyGit, S::ProxyAi],
                     ),
-                ];
+                ]);
                 // 只在 Windows 上列出；各文件类型的登记由安装程序写在当前用户之下时才能改。
                 if cfg!(windows) {
                     let mut items = vec![S::ExplorerMenu];
@@ -190,7 +195,7 @@ impl SettingsPage {
                 if cfg!(any(windows, target_os = "macos")) {
                     interface.push(S::SmoothScrolling);
                 }
-                if !cfg!(target_os = "macos") {
+                if !cfg!(any(target_os = "macos", target_os = "android")) {
                     interface.push(S::SystemTitleBar);
                 }
                 vec![

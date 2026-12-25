@@ -86,8 +86,13 @@ impl KeysLayout {
         scroll: f32,
     ) -> Self {
         let body = settings.body;
-        let x = body.x + SETTINGS_PAD;
-        let w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
+        let pad = if settings.narrow {
+            SETTINGS_NARROW_PAD
+        } else {
+            SETTINGS_PAD
+        };
+        let x = body.x + pad;
+        let w = (body.w - pad * 2.0).max(0.0);
         let header = Self::header(settings);
         let top = header.keymap.bottom() + SETTINGS_GROUP_GAP;
         let list = Rect::new(body.x, top, body.w, (body.bottom() - top).max(0.0));
@@ -138,19 +143,30 @@ impl KeysLayout {
     /// 这部分与列表内容和滚动无关；悬停、点击只需这几个矩形，不必筛选整张键位表。
     pub fn header(settings: &SettingsLayout) -> KeysHeader {
         let body = settings.body;
-        let x = body.x + SETTINGS_PAD;
-        let w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
+        let pad = if settings.narrow {
+            SETTINGS_NARROW_PAD
+        } else {
+            SETTINGS_PAD
+        };
+        let x = body.x + pad;
+        let w = (body.w - pad * 2.0).max(0.0);
         let keymap = Rect::new(x, body.y + 4.0, w, SETTINGS_ROW_TALL);
+        let value_w = KEYS_KEYMAP_W.min((w - SETTINGS_INSET * 2.0 - 80.0).max(0.0));
         let value = Rect::new(
-            keymap.right() - SETTINGS_INSET + SETTINGS_GLYPH_PAD - KEYS_KEYMAP_W,
+            keymap.right() - SETTINGS_INSET + SETTINGS_GLYPH_PAD - value_w,
             (keymap.y + (keymap.h - SETTINGS_CONTROL_H) / 2.0).round(),
-            KEYS_KEYMAP_W,
+            value_w,
             SETTINGS_CONTROL_H,
         );
         // 与分类栏顶部的搜索框同高、在标题行中垂直居中；右端避开关闭按钮（或独立窗口的右端窗口按钮）。
         let header = settings.header;
         let end = super::header::controls_right(header, settings.close, body.right());
-        let search_w = KEYS_SEARCH_W.min((header.w / 2.0).max(0.0));
+        let search_max = if settings.narrow {
+            header.w * 0.42
+        } else {
+            header.w / 2.0
+        };
+        let search_w = KEYS_SEARCH_W.min(search_max.max(0.0));
         let search = Rect::new(
             end - search_w,
             header.y + (header.h - SETTINGS_CONTROL_H) / 2.0,

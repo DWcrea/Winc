@@ -7,6 +7,8 @@ use super::*;
 pub enum SettingsPart {
     /// 右上角的关闭按钮。
     Close,
+    /// 窄屏单栏详情页标题行左侧的返回按钮（回到分类列表）。
+    NavBack,
     /// 分类栏顶部的搜索框。
     SearchField,
     /// 分类栏中的一项。
@@ -94,6 +96,9 @@ impl SettingsLayout {
     pub fn part_at(&self, x: f32, y: f32, themes: &Themes) -> Option<SettingsPart> {
         if self.close.contains(x, y) {
             return Some(SettingsPart::Close);
+        }
+        if self.back.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(SettingsPart::NavBack);
         }
         if self.plugin_back.is_some_and(|rect| rect.contains(x, y)) {
             return Some(SettingsPart::PluginBack);
